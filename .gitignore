@@ -1,0 +1,24 @@
+# Imágenes y datasets pesados
+data/*
+!data/.gitkeep
+output/*
+!output/.gitkeep
+
+# Compilación C++
+*.exe
+*.o
+*.obj
+*.out
+conv_cpp
+build/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.ipynb_checkpoints/
+
+# Sistema y editor
+.DS_Store
+Thumbs.db
+.vscode/
