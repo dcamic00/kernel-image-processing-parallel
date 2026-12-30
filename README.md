@@ -1,0 +1,93 @@
+# Parallel kernel image processing
+
+Image filtering (sharpening, box blur and Gaussian blur) parallelized in two ways: **C++ with OpenMP and SIMD**,
+and **Python with multiprocessing, Joblib and Numba**. Final assignment of *Parallel Programming for Machine
+Learning*, University of Florence, 2026-2027.
+
+The technical report is in [`report/report.pdf`](report/report.pdf).
+
+![Effect of the filters](results/plots/filters.png)
+
+## Main results
+
+Intel Core i7-1255U (2 P-cores + 8 E-cores), 1080p image, 9×9 Gaussian, median of 5 runs:
+
+| C++ version | Threads | Time | Speedup over the sequential loop |
+|---|---:|---:|---:|
+| Sequential | 1 | 189.6 ms | 1.0 |
+| SoA + SIMD | 1 | 42.9 ms | 4.4 |
+| Separable + SIMD | 1 | 13.0 ms | 14.6 |
+| Separable + SIMD | 8 | 5.1 ms | 37.5 |
+
+All the results are in [`results/summary_table.md`](results/summary_table.md), and the figures in `results/plots/`.
+
+## Build
+
+Requirements: a C++17 compiler with OpenMP, `make`, and Python 3.11 or later.
+
+On Windows, conda provides everything, including a 64-bit GCC:
+
+```bash
+conda create -n kernel-img python=3.11 -y
+conda activate kernel-img
+conda install -c conda-forge gxx make -y
+pip install numpy pillow matplotlib pandas joblib numba
+make
+```
+
+On Linux, install `g++` and `make` with the package manager and run the last two commands. The program is called
+`conv_cpp.exe` on both systems.
+
+## Run
+
+Put a photo in `data/` (optional: without one, the script draws a synthetic image) and create the test images:
+
+```bash
+python scripts/generate_dataset.py --batch 16
+```
+
+Filter one image with each method:
+
+```bash
+./conv_cpp.exe --input data/bench_1080p.png --filter gauss9 --mode omp_sep --threads 8 --output output/blur.png
+python src/python/benchmark_py.py --input data/bench_1080p.png --filter gauss9 --mode numba_sep --threads 8
+```
+
+Reproduce the experiments of the report:
+
+```bash
+python scripts/validate.py          # compares every version with the sequential one
+python scripts/run_benchmarks.py    # about 35 minutes; --only exp1 exp3 runs a part
+python scripts/plot_results.py      # figures and summary table
+```
+
+## Parameters
+
+| Option | Values | Meaning |
+|---|---|---|
+| `--filter` | `sharpen`, `box3`, `gauss3`, `gauss9`, `gauss15` | Kernel. The number is its size |
+| `--mode` (C++) | `seq`, `omp_aos`, `omp_soa`, `omp_sep` | Sequential, interleaved colors, one plane per color with SIMD, separable with SIMD |
+| `--mode` (Python) | `numpy`, `mp`, `joblib` or `numba`, plus `_2d` or `_sep` | Library and algorithm, for example `numba_sep` |
+| `--threads` | 1, 2, 4, ... | Threads or processes |
+| `--schedule`, `--chunk` (C++) | `static`, `dynamic`, `guided`; rows | OpenMP schedule and chunk size |
+| `--runs`, `--warmup` | numbers | Timed and discarded repetitions |
+| `--iters`, `--target-ms` | numbers | Filter passes per measurement, fixed or chosen to reach a duration |
+| `--verify` | | Compare the output with the reference version |
+| `--csv` | file | Append the result to a CSV file |
+
+## Contents
+
+| Path | Contents |
+|---|---|
+| `src/cpp/` | C++ program: kernels, image input and output, sequential and OpenMP versions |
+| `src/python/` | Python kernels, single-image benchmark and batch benchmark |
+| `scripts/` | Test images, validation, benchmarks and figures |
+| `results/` | Measurements (CSV), summary table and figures |
+| `report/` | Technical report (LaTeX and PDF) |
+
+## Credits
+
+- Test photograph: Carol M. Highsmith, [*Archives II*](https://hdl.loc.gov/loc.pnp/highsm.15000), Library of
+  Congress. No known restrictions on publication.
+- Image reading and writing: [stb](https://github.com/nothings/stb), public domain.
+- Authors: David Caminero Calleja and Jesús Cánovas.

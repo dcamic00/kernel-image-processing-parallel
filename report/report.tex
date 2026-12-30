@@ -1,0 +1,486 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage{cvpr}
+\usepackage{times}
+\usepackage{epsfig}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+
+\graphicspath{{../results/plots/}{figures/}}
+\lstset{language=C++, basicstyle=\ttfamily\scriptsize, columns=fullflexible,
+        keywordstyle=\bfseries, frame=lines, aboveskip=6pt, belowskip=2pt}
+
+% Everything still to be written shows up in red. Delete this macro at the end:
+% the report must compile without it.
+\newcommand{\pending}[1]{\textcolor{red}{\textbf{[PENDING: #1]}}}
+
+\cvprfinalcopy
+\def\cvprPaperID{****}
+\def\httilde{\mbox{\tt\raisebox{-.5ex}{\symbol{126}}}}
+\ifcvprfinal\pagestyle{empty}\fi
+
+% Let figures share pages with text instead of piling up at the end
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{3}
+\raggedbottom
+
+\begin{document}
+
+\title{Parallel Kernel Image Processing with OpenMP and Python}
+
+\author{David Caminero Calleja\\
+{\tt\small dcamic00@estudiantes.unileon.es}
+\and
+Jes\'us C\'anovas\\
+{\tt\small jesus.canovas@edu.unifi.it}
+}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+We parallelize the filtering of images with small kernels (sharpening, box blur and Gaussian blur) using
+two approaches: C++ with OpenMP and SIMD instructions, and Python with multiprocessing, Joblib and Numba.
+On a 10-core hybrid laptop CPU, the best C++ version filters a 1080p image with a $9\times9$ Gaussian in
+5.1\,ms, 37 times faster than the sequential loop. Only a factor of 2.6 comes from the threads: vectorizing
+a branch-free loop gives 4.4 and splitting the kernel into two one-dimensional passes gives 3.3. A simple
+model of memory traffic shows why more threads do not help: all the fast versions stop at about 30\,GB/s,
+whatever the kernel size. \pending{one sentence with the final Python result}
+\end{abstract}
+
+\noindent\large\textbf{Future Distribution Permission}\\
+\indent\normalsize The authors of this report give permission for this document to be distributed to
+Unifi-affiliated students taking future courses.
+
+%------------------------------------------------------------------------
+\section{Introduction}
+
+Filtering an image with a kernel~\cite{WikiKernel} replaces every pixel by a weighted sum of its neighbors.
+It is the basic operation behind blurring, sharpening and edge detection, and also behind the convolutional
+layers of neural networks. The computation is simple but large: a $9\times9$ kernel on a 4K color image needs
+$81\cdot3\cdot8.3\cdot10^6\approx2\cdot10^9$ multiply-add operations.
+
+The output pixels do not depend on each other, so the problem looks trivially parallel. The interesting
+question is what limits the speedup in practice. We study it with two methods that share memory in different
+ways: OpenMP~\cite{OpenMP} threads in C++, and Python, where the usual approach is to launch several processes.
+We compare memory layouts, algorithms, schedules, kernel sizes and image sizes, and we explain the results
+with the characteristics of the processor and of the memory~\cite{Robey21}.
+
+%------------------------------------------------------------------------
+\section{Algorithm description}
+
+For an image $I$ with $H\times W$ pixels and a kernel $w$ of size $K\times K$ and radius $r=\lfloor K/2\rfloor$,
+each color channel of the output is
+\begin{equation}
+O(y,x)=\sum_{i=0}^{K-1}\sum_{j=0}^{K-1} w(i,j)\; I(y+i-r,\;x+j-r).
+\label{eq:conv}
+\end{equation}
+All our kernels are symmetric, so this is the same as a convolution. Coordinates outside the image are clamped
+to the nearest border pixel. Pixels are converted to 32-bit floats, and the result is clamped to $[0,255]$ and
+rounded only when it is saved.
+
+We use five kernels: a $3\times3$ sharpening filter, a $3\times3$ box blur, and Gaussian blurs of size
+$3\times3$, $9\times9$ ($\sigma=2$) and $15\times15$ ($\sigma=3$). Figure~\ref{fig:filters} shows their effect.
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics{filters}
+\end{center}
+\caption{Detail of the test photograph~\cite{Highsmith} after applying the filters.}
+\label{fig:filters}
+\end{figure*}
+
+\textbf{Separable kernels.} The box and Gaussian kernels are the outer product of a vector with itself,
+$w(i,j)=v(i)\,v(j)$. Equation~\ref{eq:conv} can then be computed in two passes,
+\begin{align}
+T(y,x)&=\sum_{j=0}^{K-1} v(j)\; I(y,\;x+j-r), \label{eq:h}\\
+O(y,x)&=\sum_{i=0}^{K-1} v(i)\; T(y+i-r,\;x), \label{eq:v}
+\end{align}
+which reduces the cost per pixel from $K^2$ to $2K$ operations, a factor of $K/2$. In exchange it needs a
+temporary image $T$. The sharpening kernel is not separable.
+
+\textbf{Parallelizable parts.} In Eq.~\ref{eq:conv} every row of the output can be computed independently.
+The separable version has two parallel loops with a dependency between them: row $y$ of the second pass reads
+rows $y-r$ to $y+r$ of $T$, so the first pass must have finished.
+
+%------------------------------------------------------------------------
+\section{Parallel implementation}
+
+\subsection{C++ with OpenMP and SIMD}
+
+One program contains four versions, selected from the command line. Images are read and written with the stb
+library~\cite{stb}.
+
+\textbf{Sequential.} Direct translation of Eq.~\ref{eq:conv}: loops over rows, columns and kernel, with clamped
+coordinates. It is the baseline and the reference to check the other versions.
+
+\textbf{OpenMP AoS.} The same loops, with \texttt{parallel for} on the rows and the image stored as an array of
+structures (RGBRGB\ldots), which is how image files are decoded.
+
+\textbf{OpenMP SoA + SIMD.} The image is stored as a structure of arrays, with one plane per color, so
+consecutive values in memory belong to the same channel. The loops are also reordered: for each kernel weight
+we update a whole output row. The $r$ columns at each border are computed apart, so the central loop has no
+branches and \texttt{omp simd} can vectorize it. The compiler report confirms that it uses 32-byte vectors
+(8 floats).
+
+\textbf{OpenMP separable + SIMD.} Equations~\ref{eq:h} and~\ref{eq:v} with the same layout and vectorization
+(Listing~\ref{lst:sep}). Both passes run inside a single parallel region, so threads are created once. The
+implicit barrier at the end of the first \texttt{omp for} guarantees that $T$ is complete before it is read.
+
+\begin{lstlisting}[float=t, caption={Structure of the separable version (one channel).}, label=lst:sep]
+#pragma omp parallel num_threads(threads)
+{
+    #pragma omp for schedule(runtime)
+    for (int y = 0; y < h; ++y)
+        conv1d_h_row(src + y*w, tmp + y*w, w, k);
+    // implicit barrier: tmp is complete
+    #pragma omp for schedule(runtime)
+    for (int y = 0; y < h; ++y)
+        conv1d_v_row(tmp, dst + y*w, y, w, h, k);
+}
+
+// inside conv1d_v_row, for each weight ky
+#pragma omp simd
+for (int x = 0; x < w; ++x)
+    drow[x] += v[ky] * trow[x];
+\end{lstlisting}
+
+\textbf{Synchronization.} Each output row is written by one thread and the input is only read, so there are no
+race conditions and no critical sections, atomics or reductions. False sharing can only happen in the cache line
+shared by two consecutive rows, out of the 120 lines of a 1080p row. The clause \texttt{schedule(runtime)} lets
+us change the schedule and the chunk size without recompiling.
+
+\subsection{Python}
+
+\textbf{NumPy}~\cite{Harris20} is the sequential baseline. For each kernel weight it adds a shifted copy of the
+image, so the loop over pixels runs in compiled code. There are 2D and separable versions.
+
+\textbf{multiprocessing and Joblib.} Python threads cannot execute Python code at the same time because of the
+global interpreter lock (GIL), so the usual solution is to use processes. The image is divided into horizontal
+strips, one per process. Each strip includes a halo of $r$ extra rows above and below, so a process can compute
+its part without communicating with the others. Processes do not share memory: strips and results are
+serialized and copied. The pool of processes is created once and its start-up is not timed.
+
+\textbf{Numba}~\cite{Lam15} compiles Python functions to machine code and runs the loop over rows
+(\texttt{prange}) in threads that share memory and do not need the GIL.
+
+\pending{Jes\'us: Numba kernels with row views, shared-memory processes and NumPy threads}
+
+%------------------------------------------------------------------------
+\section{Experimental setup}
+
+\textbf{Hardware and software.} Table~\ref{tab:setup} describes the test machine. Its CPU is hybrid: it has two
+fast cores (P-cores), which run two threads each, and eight slower efficient cores (E-cores).
+
+\begin{table}[t]
+\begin{center}
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+CPU & Intel Core i7-1255U (laptop) \\
+Cores & 2 P-cores + 8 E-cores, 12 threads \\
+L3 cache & 12\,MB, shared \\
+SIMD & AVX2 (8 floats) \\
+Memory & \pending{size and speed} \\
+System & \pending{Windows version} \\
+C++ compiler & GCC 16.2.0, 64 bits (MinGW-w64) \\
+Flags & \texttt{-O3 -fopenmp -march=native} \\
+Python & 3.11.18, NumPy 2.4.6, Numba 0.68.1, \\
+       & Joblib 1.6.0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\caption{Test machine and software.}
+\label{tab:setup}
+\end{table}
+
+\textbf{Data.} We use a photograph of a building~\cite{Highsmith}, cropped to $1920\times1080$ (1080p) and
+resized to $3840\times2160$ (4K). The original is 2000 pixels wide, so the 4K image is enlarged. This does not
+affect the measurements, because the number of operations does not depend on the content of the pixels. As
+floats, each image takes 25\,MB and 100\,MB, more than the L3 cache. The batch experiment uses 16 shifted and
+mirrored versions of the 1080p image.
+
+\textbf{Measurement.} We time only the filtering, without reading or writing files, except in the batch
+experiment. Each measurement repeats the filter enough times to last about 1\,s (10\,s for the sequential
+version). We discard the calibration and warm-up runs, take 5 measurements and report the median. The
+configurations run in random order with a pause of 2\,s between them, so the heating of the laptop does not
+always affect the same ones. In C++ we use \texttt{std::chrono::steady\_clock}, because on Windows
+\texttt{omp\_get\_wtime} has a resolution of only 1\,ms.
+
+\textbf{Parameters.} 1 to 12 threads or processes; static, dynamic and guided schedules with chunks of 1 to 64
+rows; AoS and SoA layouts; kernels from $3\times3$ to $15\times15$; two image sizes. Unless we say otherwise,
+the kernel is the $9\times9$ Gaussian and the schedule is static.
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics{speedup}
+\end{center}
+\caption{Speedup over the sequential version of the same algorithm ($9\times9$ Gaussian).}
+\label{fig:speedup}
+\end{figure*}
+
+\textbf{Speedup.} $S(p)=T_1/T_p$, where $T_1$ is the time of the sequential version of the \emph{same} algorithm:
+one thread for OpenMP and Numba, and NumPy for the versions with processes. In this way $S$ measures only the
+parallelization, and not the gains from vectorization or from a better algorithm.
+
+%------------------------------------------------------------------------
+\section{Results and analysis}
+
+\subsection{Correctness}
+
+A script runs every version with the five kernels and compares the output, pixel by pixel, with the sequential
+C++ version. The sharpening, box and $3\times3$ Gaussian results are identical. For the larger Gaussians, at
+most 0.0024\% of the values differ, always by one gray level out of 255. The cause is the order of the
+floating-point additions, which changes the rounding.
+\pending{Jes\'us: tests with images smaller than the kernel}
+
+\subsection{Where the speedup comes from}
+
+The best C++ version is 37 times faster than the sequential one, but it would be wrong to attribute this to
+OpenMP. Figure~\ref{fig:breakdown} separates the three contributions. With a single thread, the SoA layout with
+the vectorized loop is already 4.4 times faster, and the separable algorithm multiplies this by 3.3. The threads
+add a factor of 2.6. In 4K the factors are almost the same: 4.6, 3.2 and 2.6.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics{breakdown}
+\end{center}
+\caption{Contribution of each optimization.}
+\label{fig:breakdown}
+\end{figure}
+
+The first factor mixes two effects, the vector instructions and the loop without branches.
+\pending{Jes\'us: experiment with and without SIMD to separate them}
+
+\subsection{Strong scaling}
+\label{sec:scaling}
+
+Figure~\ref{fig:speedup} shows the speedup for both image sizes, and Table~\ref{tab:scaling} gives the 4K values
+for C++.
+
+\begin{table}[t]
+\begin{center}
+\small
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}rccccccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{AoS} & \multicolumn{3}{c}{SoA + SIMD} & \multicolumn{3}{c@{}}{Separable} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-10}
+$p$ & $S$ & $E$ & $e$ & $S$ & $E$ & $e$ & $S$ & $E$ & $e$ \\
+\midrule
+2  & 2.0 & 100 & .00 & 2.0 & 101 & .00 & 1.8 & 91 & .10 \\
+4  & 2.9 & 74  & .12 & 2.8 & 70  & .14 & 2.2 & 55 & .28 \\
+8  & 4.8 & 61  & .09 & 4.4 & 56  & .11 & 2.6 & 33 & .29 \\
+10 & 5.7 & 57  & .09 & 5.1 & 51  & .11 & 2.6 & 26 & .31 \\
+12 & 6.1 & 51  & .09 & 4.7 & 39  & .14 & 2.5 & 21 & .34 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\caption{C++ in 4K: speedup $S$, efficiency $E$ (\%) and Karp-Flatt serial fraction $e$ (Eq.~\ref{eq:karp}).}
+\label{tab:scaling}
+\end{table}
+
+\textbf{Up to 2 threads} the speedup is almost ideal. The processor has two P-cores, so each thread can use a
+fast one. \textbf{From 4 threads} the efficiency falls to between 55\% and 74\%: the new threads run on the
+slower E-cores or share a P-core. The ideal line $S=p$ assumes that all cores are equal, so on a hybrid CPU it
+cannot be reached. \textbf{Beyond 10 threads} there are no free cores left, and the improvement is small or
+negative.
+
+The separable version is always the fastest in absolute time, but it is also the one that scales worst: it stops
+improving at 8 threads. The next section explains why.
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics{scheduling}
+\end{center}
+\caption{Effect of the schedule and the chunk size. Error bars show the standard deviation.}
+\label{fig:scheduling}
+\end{figure*}
+
+\subsection{Bottleneck: memory bandwidth}
+\label{sec:memory}
+
+We estimate the data moved between the memory and the processor. In the 2D version each output value
+needs 4 bytes read from the source image and 8 bytes for the destination, because a cache line is read before it
+is written and later written back. The $K$ source rows in use fit in the cache, so they are read from memory only
+once, whatever the value of $K$. With three channels this is 36 bytes per pixel. The separable version makes two
+passes, so it moves 72 bytes per pixel.
+
+Table~\ref{tab:memory} multiplies these values by the measured throughput. All the separable versions, and the
+$3\times3$ filters in 2D, give the same value of about 30\,GB/s, although their number of operations is very
+different. This is the behavior that the roofline model~\cite{Williams09} predicts for a program limited by
+memory bandwidth. \pending{compare with the nominal bandwidth of the RAM}
+
+\begin{table}[t]
+\begin{center}
+\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Version & Kernel & ms & Mpixel/s & GB/s \\
+\midrule
+SoA 2D    & Sharpen $3\times3$   & 2.48  & 834 & \textbf{30.0} \\
+SoA 2D    & Box $3\times3$       & 2.44  & 851 & \textbf{30.6} \\
+SoA 2D    & Gauss $3\times3$     & 2.50  & 831 & \textbf{29.9} \\
+SoA 2D    & Gauss $9\times9$     & 8.30  & 250 & 9.0 \\
+SoA 2D    & Gauss $15\times15$   & 20.30 & 102 & 3.7 \\
+Separable & Box $3\times3$       & 4.96  & 418 & \textbf{30.1} \\
+Separable & Gauss $3\times3$     & 4.66  & 445 & \textbf{32.0} \\
+Separable & Gauss $9\times9$     & 4.99  & 415 & \textbf{29.9} \\
+Separable & Gauss $15\times15$   & 5.28  & 393 & \textbf{28.3} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\caption{Estimated memory traffic (1080p, 12 threads). In bold, the versions limited by memory.}
+\label{tab:memory}
+\end{table}
+
+This explains three results. First, the separable version saturates early, because a few threads are enough to
+use all the bandwidth. Second, its time hardly depends on the kernel size (4.7 to 5.3\,ms). Third, for
+$3\times3$ kernels the separable version is almost twice as \emph{slow} as the 2D one, because it saves few
+operations and moves twice the data. By contrast, the 2D version with larger kernels is limited by computation,
+uses a small part of the bandwidth and scales better.
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics{kernel_size}
+\end{center}
+\caption{Effect of the kernel size with 12 threads (1080p).}
+\label{fig:kernel}
+\end{figure*}
+
+\subsection{Schedule and chunk size}
+
+Figure~\ref{fig:scheduling} compares the schedules in 4K with 12 threads. All rows have the same cost, so on a
+CPU with equal cores \texttt{static} would be the natural choice. Here the cores are different.
+
+In the 2D version, which is limited by computation, \texttt{dynamic} takes 30.5\,ms and \texttt{static}
+34.2\,ms. With \texttt{static} every thread receives the same number of rows, and the threads on P-cores have to
+wait for the others. Large static chunks are the worst option (38.5\,ms with 32 rows).
+
+In the separable version the schedule hardly matters: except for small static chunks, all results are between
+19.7 and 21.0\,ms. The limit is the memory, and distributing the rows better does not provide more bandwidth.
+The slowest case is \texttt{static} with chunks of one row (23.2\,ms).
+
+For \texttt{dynamic} and \texttt{guided}, the default chunk is one row, so the first two groups of bars repeat
+the same configuration. They differ by up to 5\%, which gives an idea of the uncertainty of the comparison.
+
+\begin{figure*}[t]
+\begin{center}
+\includegraphics{best_time}
+\end{center}
+\caption{Best time of each implementation. T: threads, P: processes.}
+\label{fig:best}
+\end{figure*}
+
+\subsection{Kernel size}
+
+Figure~\ref{fig:kernel} shows the cost of larger kernels. Counting operations, the separable version should be
+$K/2$ times faster. NumPy follows this prediction closely. The C++ version stays below it, from 0.5 for $K=3$ to
+3.8 for $K=15$, because it reaches the memory limit of Section~\ref{sec:memory} before.
+\pending{Jes\'us: comment on Numba after vectorizing its kernels}
+
+\subsection{Python}
+
+\textbf{Processes.} The versions with multiprocessing and Joblib improve little: the best speedup is 1.7 for the
+2D algorithm and 1.3 for the separable one in 1080p, and 1.4 in 4K. The reason is the communication. With a
+single process, multiprocessing takes 394\,ms and NumPy 261\,ms for the same computation. The other 133\,ms are
+spent mainly on serializing and copying 25\,MB to the worker process and 25\,MB back. This cost does not decrease
+with more processes, so it acts as the serial part in Amdahl's law: even with unlimited processes the speedup
+could not exceed $261/133\approx2$.
+
+\textbf{One image per process.} The same tools work better when each process receives only the path of a file and
+does all the work: read the PNG, filter it and write the result. With 16 images and 8 processes the speedup is
+3.1 (from 9.9 to 3.2\,s, Fig.~\ref{fig:batch}). No pixels are sent between processes, so the lesson is to
+divide the work where little data has to move.
+
+\begin{figure}[t]
+\begin{center}
+\includegraphics{batch}
+\end{center}
+\caption{Batch processing with one image per process.}
+\label{fig:batch}
+\end{figure}
+
+\pending{Jes\'us: results of the vectorized Numba kernels, shared memory and threads, and comparison with C++
+(Fig.~\ref{fig:best})}
+
+%------------------------------------------------------------------------
+\section{Discussion}
+
+\textbf{Amdahl's law}~\cite{Amdahl67}. If a fraction $f$ of the time is serial, $S(p)\le1/(f+(1-f)/p)$. The code
+has practically no serial part, so the law would predict an almost ideal speedup. We can compute the serial
+fraction that would explain the measured values~\cite{Karp90}:
+\begin{equation}
+e=\frac{1/S-1/p}{1-1/p}.
+\label{eq:karp}
+\end{equation}
+If the cause were serial code, $e$ would be constant. For the AoS version it is nearly constant from 4 threads
+($\approx0.1$), and reflects mainly the slower cores. For the separable version it grows from 0.10 to 0.34
+(Table~\ref{tab:scaling}). A growing $e$ indicates that the threads compete for a resource, which agrees with
+the memory limit found in Section~\ref{sec:memory}.
+
+\textbf{Gustafson's law}~\cite{Gustafson88} says that larger problems make better use of the processors when the
+serial part does not grow. Here it does not help the separable version: with four times more pixels, the
+throughput is the same (410 and 416\,Mpixel/s), because the memory traffic grows as much as the image. The
+versions with processes do improve slightly in 4K.
+
+\textbf{Overheads.} In C++ the overhead of the threads is small, since the efficiency with 2 threads is above
+90\% in 4K. In Python with processes, copying the data dominates.
+
+\textbf{Limitations.} (1) The measurements come from one laptop, whose frequency changes with the temperature.
+Configurations measured in two experiments usually agree within 5\%, but the SoA version with 12 threads in 1080p
+gave 6.7 and 8.3\,ms. (2) We do not control on which core each thread runs, because the OpenMP library of GCC does
+not support thread affinity on Windows. (3) The memory traffic is an estimate and was not measured with hardware
+counters.
+
+\textbf{Lessons learned.} Vectorization and the algorithm contributed more than the threads. The version with the
+best speedup is not the fastest one, so the speedup must always be read together with the absolute time. And the
+number of operations does not predict the time when the limit is the memory.
+
+%------------------------------------------------------------------------
+\section{Conclusions}
+
+We implemented image filtering with OpenMP and with Python, and checked that all versions give the same result.
+The best configuration for large kernels is the separable version with SoA layout, SIMD and 8 to 10 threads:
+5.1\,ms in 1080p and 19.9\,ms in 4K, 37 and 39 times faster than the sequential loop. For $3\times3$ kernels the
+2D version is better. The schedule is only important when the computation is the limit, and then \texttt{dynamic}
+is the best choice on a hybrid CPU. \pending{Python conclusion}
+
+As future work, the two passes could be applied to small blocks of rows, so that the temporary image stays in the
+cache and the memory traffic is reduced. This attacks the bottleneck directly. The same algorithm could also be
+ported to a GPU, which has much more memory bandwidth.
+
+{\small
+\bibliographystyle{ieee}
+\bibliography{references}
+}
+
+%------------------------------------------------------------------------
+\appendix
+\section{Appendix}
+
+\begin{enumerate}
+\item \textbf{Computer vision components.} Spatial filtering of images: sharpening, box blur and Gaussian blur.
+\item \textbf{Contributions.} \pending{fill in with the real contributions of each author}
+	\begin{enumerate}
+	\item Ideas:
+	\item Formulation of algorithms:
+	\item Software and coding:
+	\item Design of experiments:
+	\item Analysis of experiments:
+	\end{enumerate}
+\item \textbf{Authorship.} \pending{statement of the authors, including the tools used}
+\end{enumerate}
+The source code, the data of all the experiments and the scripts that draw the figures are available at
+\url{https://github.com/dcamic00/kernel-image-processing-parallel}.
+\end{document}
