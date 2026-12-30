@@ -191,8 +191,8 @@ CPU & Intel Core i7-1255U (laptop) \\
 Cores & 2 P-cores + 8 E-cores, 12 threads \\
 L3 cache & 12\,MB, shared \\
 SIMD & AVX2 (8 floats) \\
-Memory & \pending{size and speed} \\
-System & \pending{Windows version} \\
+Memory & 8\,GB, DDR4-3200 (2 modules) \\
+System & Windows 11 Pro \\
 C++ compiler & GCC 16.2.0, 64 bits (MinGW-w64) \\
 Flags & \texttt{-O3 -fopenmp -march=native} \\
 Python & 3.11.18, NumPy 2.4.6, Numba 0.68.1, \\
@@ -319,7 +319,9 @@ passes, so it moves 72 bytes per pixel.
 Table~\ref{tab:memory} multiplies these values by the measured throughput. All the separable versions, and the
 $3\times3$ filters in 2D, give the same value of about 30\,GB/s, although their number of operations is very
 different. This is the behavior that the roofline model~\cite{Williams09} predicts for a program limited by
-memory bandwidth. \pending{compare with the nominal bandwidth of the RAM}
+memory bandwidth. The limit is also reasonable for this memory. One channel of DDR4-3200 provides at most
+$8\cdot3.2=25.6$\,GB/s, and two channels provide 51.2\,GB/s. Our estimate is above the limit of one channel, so
+both are in use, and it is 59\% of the nominal maximum of the two.
 
 \begin{table}[t]
 \begin{center}
