@@ -17,7 +17,7 @@ inline void apply_omp_schedule(const std::string& sched, int chunk) {
     } else if (sched == "guided") {
         omp_set_schedule(omp_sched_guided, chunk);
     } else {
-        throw std::invalid_argument("Schedule no soportado: " + sched + " (usa: static, dynamic, guided)");
+        throw std::invalid_argument("Unsupported schedule: " + sched + " (use: static, dynamic, guided)");
     }
 }
 
@@ -79,7 +79,7 @@ inline void conv2d_row_soa(const float* src, float* dst_row, int y, int w, int h
         return;
     }
 
-    // Borde izquierdo (con clamp)
+    // Left border (clamped indices)
     for (int x = 0; x < r; ++x) {
         float acc = 0.0f;
         for (int ky = 0; ky < K; ++ky) {
@@ -93,7 +93,7 @@ inline void conv2d_row_soa(const float* src, float* dst_row, int y, int w, int h
         dst_row[x] = acc;
     }
 
-    // Interior sin ramas (vectorizacion SIMD limpia)
+    // Branch-free interior: this is the loop GCC vectorizes
     for (int x = r; x < w - r; ++x) {
         dst_row[x] = 0.0f;
     }
@@ -111,7 +111,7 @@ inline void conv2d_row_soa(const float* src, float* dst_row, int y, int w, int h
         }
     }
 
-    // Borde derecho (con clamp)
+    // Right border (clamped indices)
     for (int x = w - r; x < w; ++x) {
         float acc = 0.0f;
         for (int ky = 0; ky < K; ++ky) {
@@ -206,14 +206,14 @@ inline void conv1d_v_row(const float* tmp, float* drow, int y, int w, int h, con
 inline void conv2d_omp_sep(const ImageSoAF32& src, ImageSoAF32& tmp, ImageSoAF32& dst,
                            const Kernel2D& k, int threads) {
     if (!k.separable) {
-        throw std::invalid_argument("El filtro '" + k.name + "' no es separable.");
+        throw std::invalid_argument("Filter '" + k.name + "' is not separable.");
     }
     const int w = src.w;
     const int h = src.h;
 
     #pragma omp parallel num_threads(threads)
     {
-        // Pasada 1: horizontal 1D (src -> tmp)
+        // Pass 1: horizontal 1D (src -> tmp)
         #pragma omp for schedule(runtime)
         for (int y = 0; y < h; ++y) {
             const std::size_t row_off = static_cast<std::size_t>(y) * w;
@@ -221,9 +221,9 @@ inline void conv2d_omp_sep(const ImageSoAF32& src, ImageSoAF32& tmp, ImageSoAF32
             conv1d_h_row(src.g.data() + row_off, tmp.g.data() + row_off, w, k);
             conv1d_h_row(src.b.data() + row_off, tmp.b.data() + row_off, w, k);
         }
-        // Barrera implicita: todas las filas de tmp deben estar listas
+        // Implicit barrier: every row of tmp must be ready before pass 2
 
-        // Pasada 2: vertical 1D (tmp -> dst)
+        // Pass 2: vertical 1D (tmp -> dst)
         #pragma omp for schedule(runtime)
         for (int y = 0; y < h; ++y) {
             const std::size_t row_off = static_cast<std::size_t>(y) * w;

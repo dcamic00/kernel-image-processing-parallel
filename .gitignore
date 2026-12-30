@@ -1,24 +1,24 @@
-# Imágenes y datasets pesados
+# Images and generated data (rebuild with scripts/generate_dataset.py)
 data/*
-!data/.gitkeep
 output/*
-!output/.gitkeep
 
-# Compilación C++
+# C++ build
 *.exe
 *.o
-*.obj
-*.out
-conv_cpp
-build/
+vec_report.txt
 
 # Python
 __pycache__/
-*.py[cod]
 .venv/
 .ipynb_checkpoints/
 
-# Sistema y editor
+# LaTeX
+*.aux
+*.log
+*.out
+*.synctex.gz
+
+# System and editor
 .DS_Store
 Thumbs.db
 .vscode/

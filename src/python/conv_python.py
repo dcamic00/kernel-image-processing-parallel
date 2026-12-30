@@ -45,11 +45,11 @@ def get_kernel(name: str) -> dict:
         w1d = make_gaussian_1d(15, 3.0)
         return {"name": name, "size": 15, "radius": 7, "separable": True,
                 "w2d": np.outer(w1d, w1d).astype(np.float32), "w1d": w1d}
-    raise ValueError(f"Filtro no soportado: {name} (usa: sharpen, box3, gauss3, gauss9, gauss15)")
+    raise ValueError(f"Unsupported filter: {name} (use: sharpen, box3, gauss3, gauss9, gauss15)")
 
 
 def load_image_soa(path: str) -> np.ndarray:
-    """Devuelve imagen RGB planar (3, H, W) en float32 contiguo."""
+    """Load an RGB image as a contiguous planar (3, H, W) float32 array."""
     img = Image.open(path).convert("RGB")
     arr = np.asarray(img, dtype=np.float32)
     return np.ascontiguousarray(np.transpose(arr, (2, 0, 1)))
@@ -75,7 +75,7 @@ def compute_diff(a: np.ndarray, b: np.ndarray) -> tuple[float, float, int]:
     return max_f32, rmse_f32, max_u8
 
 
-# --- 1) NumPy vectorizado ---
+# --- 1) Vectorized NumPy (sequential baseline) ---
 
 def conv2d_numpy(src: np.ndarray, kernel: dict) -> np.ndarray:
     _, h, w = src.shape
@@ -92,7 +92,7 @@ def conv2d_numpy(src: np.ndarray, kernel: dict) -> np.ndarray:
 
 def conv2d_numpy_sep(src: np.ndarray, kernel: dict) -> np.ndarray:
     if not kernel["separable"]:
-        raise ValueError(f"El filtro '{kernel['name']}' no es separable.")
+        raise ValueError(f"Filter '{kernel['name']}' is not separable.")
     _, h, w = src.shape
     K = kernel["size"]
     r = kernel["radius"]
@@ -110,7 +110,7 @@ def conv2d_numpy_sep(src: np.ndarray, kernel: dict) -> np.ndarray:
     return out
 
 
-# --- 2) Multiprocessing / Joblib con franjas horizontales y halo ---
+# --- 2) Multiprocessing / Joblib: horizontal strips plus a halo of r rows ---
 
 def _make_strips(src: np.ndarray, n_chunks: int, r: int) -> list[tuple]:
     _, h, _ = src.shape
@@ -177,7 +177,7 @@ def conv2d_mp(src: np.ndarray, kernel: dict, threads: int, pool: mp.pool.Pool) -
 
 def conv2d_mp_sep(src: np.ndarray, kernel: dict, threads: int, pool: mp.pool.Pool) -> np.ndarray:
     if not kernel["separable"]:
-        raise ValueError(f"El filtro '{kernel['name']}' no es separable.")
+        raise ValueError(f"Filter '{kernel['name']}' is not separable.")
     r = kernel["radius"]
     w1d = kernel["w1d"]
     tasks = [t + (w1d,) for t in _make_strips(src, threads, r)]
@@ -195,7 +195,7 @@ def conv2d_joblib(src: np.ndarray, kernel: dict, threads: int, parallel: Paralle
 
 def conv2d_joblib_sep(src: np.ndarray, kernel: dict, threads: int, parallel: Parallel) -> np.ndarray:
     if not kernel["separable"]:
-        raise ValueError(f"El filtro '{kernel['name']}' no es separable.")
+        raise ValueError(f"Filter '{kernel['name']}' is not separable.")
     r = kernel["radius"]
     w1d = kernel["w1d"]
     tasks = _make_strips(src, threads, r)
@@ -203,7 +203,7 @@ def conv2d_joblib_sep(src: np.ndarray, kernel: dict, threads: int, parallel: Par
     return np.concatenate(parts, axis=1)
 
 
-# --- 3) Numba JIT paralelo (CPU, memoria compartida sin GIL) ---
+# --- 3) Parallel Numba JIT (shared memory, GIL released) ---
 
 @njit(inline="always")
 def _clamp_idx(idx: int, limit: int) -> int:
@@ -214,7 +214,7 @@ def _clamp_idx(idx: int, limit: int) -> int:
     return idx
 
 
-@njit(parallel=True, fastmath=False)
+@njit(parallel=True, fastmath=False, cache=True)
 def _numba_conv2d_kernel(src: np.ndarray, dst: np.ndarray, kw: np.ndarray, K: int, r: int) -> None:
     h = src.shape[1]
     w = src.shape[2]
@@ -261,14 +261,14 @@ def _numba_conv2d_kernel(src: np.ndarray, dst: np.ndarray, kw: np.ndarray, K: in
                     dst[c, y, x] = acc
 
 
-@njit(parallel=True, fastmath=False)
+@njit(parallel=True, fastmath=False, cache=True)
 def _numba_conv_sep_kernel(src: np.ndarray, tmp: np.ndarray, dst: np.ndarray,
                            w1d: np.ndarray, K: int, r: int) -> None:
     h = src.shape[1]
     w = src.shape[2]
     zero = np.float32(0.0)
 
-    # Pasada 1: horizontal 1D (src -> tmp)
+    # Pass 1: horizontal 1D (src -> tmp)
     for y in prange(h):
         for c in range(3):
             if w <= 2 * r:
@@ -301,7 +301,7 @@ def _numba_conv_sep_kernel(src: np.ndarray, tmp: np.ndarray, dst: np.ndarray,
                         acc += w1d[kx] * src[c, y, sx]
                     tmp[c, y, x] = acc
 
-    # Pasada 2: vertical 1D (tmp -> dst)
+    # Pass 2: vertical 1D (tmp -> dst)
     for y in prange(h):
         for c in range(3):
             for x in range(w):
@@ -327,6 +327,6 @@ def conv2d_numba(src: np.ndarray, dst: np.ndarray, kernel: dict) -> np.ndarray:
 
 def conv2d_numba_sep(src: np.ndarray, tmp: np.ndarray, dst: np.ndarray, kernel: dict) -> np.ndarray:
     if not kernel["separable"]:
-        raise ValueError(f"El filtro '{kernel['name']}' no es separable.")
+        raise ValueError(f"Filter '{kernel['name']}' is not separable.")
     _numba_conv_sep_kernel(src, tmp, dst, kernel["w1d"], kernel["size"], kernel["radius"])
     return dst

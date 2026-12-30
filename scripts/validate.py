@@ -23,7 +23,7 @@ FILTERS = [
 def run_cmd(cmd: list[str]) -> str:
     res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"Error ejecutando {' '.join(cmd)}\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}")
+        raise RuntimeError(f"Command failed: {' '.join(cmd)}\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}")
     return res.stdout.strip()
 
 
@@ -39,9 +39,9 @@ def parse_int(pattern: str, text: str) -> int | None:
 
 def main() -> None:
     if not CPP_EXE.exists():
-        raise FileNotFoundError(f"No se encuentra {CPP_EXE}")
+        raise FileNotFoundError(f"{CPP_EXE} not found, run make first")
     if not INPUT_IMG.exists():
-        raise FileNotFoundError(f"No se encuentra {INPUT_IMG}")
+        raise FileNotFoundError(f"{INPUT_IMG} not found, run scripts/generate_dataset.py first")
 
     VAL_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_CSV.parent.mkdir(parents=True, exist_ok=True)
@@ -49,12 +49,12 @@ def main() -> None:
     rows: list[dict] = []
     all_ok = True
 
-    print(f"Validando 5 filtros en {INPUT_IMG.name}...")
+    print(f"Validating 5 filters on {INPUT_IMG.name}...")
     for flt, is_sep in FILTERS:
-        print(f"\n=== Filtro: {flt} (separable={is_sep}) ===")
+        print(f"\n=== Filter: {flt} (separable={is_sep}) ===")
         ref_png = VAL_DIR / f"cpp_seq_{flt}.png"
 
-        # 1) C++ seq (genera PNG de referencia)
+        # 1) C++ seq (writes the reference PNG)
         out = run_cmd([
             str(CPP_EXE), "--input", str(INPUT_IMG), "--filter", flt,
             "--mode", "seq", "--warmup", "0", "--runs", "1",
@@ -67,7 +67,7 @@ def main() -> None:
             "vs_cpp_max_u8": 0, "vs_cpp_diff_vals": 0, "vs_cpp_diff_pct": 0.0, "status": "REF",
         })
 
-        # 2) C++ modos paralelos vs C++ seq
+        # 2) C++ parallel modes vs C++ seq
         cpp_modes = ["omp_aos", "omp_soa"] + (["omp_sep"] if is_sep else [])
         for mode in cpp_modes:
             out = run_cmd([
@@ -88,8 +88,8 @@ def main() -> None:
                 "vs_cpp_max_u8": max_u8, "vs_cpp_diff_vals": "", "vs_cpp_diff_pct": "", "status": status,
             })
 
-        # 3) Python modos vs numpy_2d y vs C++ seq PNG
-        py_modes = ["numpy_2d", "mp_2d", "numba_2d"]
+        # 3) Python modes vs numpy_2d and vs the C++ seq PNG
+        py_modes = ["numpy_2d", "mp_2d", "joblib_2d", "numba_2d"]
         if is_sep:
             py_modes += ["numpy_sep", "mp_sep", "joblib_sep", "numba_sep"]
 
@@ -107,9 +107,9 @@ def main() -> None:
             rmse_f32 = parse_float(r"rmse_f32=([0-9.eE+-]+)", out) if mode != "numpy_2d" else 0.0
             max_u8 = parse_int(r"max_u8=([0-9]+)", out) if mode != "numpy_2d" else 0
 
-            m_cmp = re.search(r"vs_cpp\(max_u8=([0-9]+), diff_vals=([0-9]+), ([0-9.]+)\%\)", out)
+            m_cmp = re.search(r"vs_cpp\(max_u8=([0-9]+), diff_vals=([0-9]+), ([0-9.]+)%\)", out)
             if not m_cmp:
-                raise RuntimeError(f"No se pudo parsear vs_cpp en: {out}")
+                raise RuntimeError(f"Cannot parse vs_cpp in: {out}")
             c_max = int(m_cmp.group(1))
             c_cnt = int(m_cmp.group(2))
             c_pct = float(m_cmp.group(3))
@@ -135,12 +135,12 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(rows)
 
-    print(f"\nInforme guardado en {REPORT_CSV}")
+    print(f"\nReport saved to {REPORT_CSV}")
     if all_ok:
-        print("RESULTADO GLOBAL: PASS (todos los modos y filtros validados).")
+        print("OVERALL: PASS (every mode and filter validated).")
         sys.exit(0)
     else:
-        print("RESULTADO GLOBAL: FAIL (revisa las filas marcadas FAIL).")
+        print("OVERALL: FAIL (check the rows marked FAIL).")
         sys.exit(1)
 
 

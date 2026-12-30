@@ -12,7 +12,7 @@ struct Kernel2D {
     int radius = 0;
     bool separable = false;
     std::vector<float> w2d; // size * size
-    std::vector<float> w1d; // size (solo si separable)
+    std::vector<float> w1d; // size (separable kernels only)
 };
 
 inline int clamp_idx(int idx, int limit) {
@@ -86,8 +86,8 @@ inline Kernel2D get_kernel(const std::string& name) {
         k.w1d = make_gaussian_1d(15, 3.0f);
         k.w2d = make_outer_2d(k.w1d);
     } else {
-        throw std::invalid_argument("Filtro no soportado: " + name +
-                                    " (usa: sharpen, box3, gauss3, gauss9, gauss15)");
+        throw std::invalid_argument("Unsupported filter: " + name +
+                                    " (use: sharpen, box3, gauss3, gauss9, gauss15)");
     }
 
     return k;

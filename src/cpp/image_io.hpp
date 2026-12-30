@@ -22,7 +22,7 @@ struct ImageU8 {
 struct ImageAoSF32 {
     int w = 0;
     int h = 0;
-    std::vector<float> data; // Intercalado: RGBRGB...
+    std::vector<float> data; // Interleaved: RGBRGB...
 };
 
 struct ImageSoAF32 {
@@ -49,8 +49,8 @@ inline ImageU8 load_image_u8(const std::string& path) {
     int w = 0, h = 0, orig_c = 0;
     unsigned char* raw = stbi_load(path.c_str(), &w, &h, &orig_c, 3);
     if (!raw) {
-        throw std::runtime_error("No se pudo cargar la imagen: " + path + " (" +
-                                 (stbi_failure_reason() ? stbi_failure_reason() : "error desconocido") + ")");
+        throw std::runtime_error("Cannot load image: " + path + " (" +
+                                 (stbi_failure_reason() ? stbi_failure_reason() : "unknown error") + ")");
     }
     ImageU8 img;
     img.w = w;
@@ -65,7 +65,7 @@ inline ImageU8 load_image_u8(const std::string& path) {
 inline void save_image_u8(const std::string& path, const ImageU8& img) {
     const int ok = stbi_write_png(path.c_str(), img.w, img.h, 3, img.data.data(), img.w * 3);
     if (!ok) {
-        throw std::runtime_error("No se pudo guardar la imagen PNG: " + path);
+        throw std::runtime_error("Cannot write PNG image: " + path);
     }
 }
 

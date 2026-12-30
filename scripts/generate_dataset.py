@@ -5,7 +5,7 @@ from PIL import Image, ImageOps
 
 
 def make_synthetic_image(width: int = 3840, height: int = 2160, seed: int = 42) -> Image.Image:
-    """Genera una imagen RGB con bordes nitidos, gradientes y texturas para pruebas."""
+    """Build a synthetic RGB image with sharp edges, gradients and textures."""
     rng = np.random.default_rng(seed)
     y = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
     x = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]
@@ -48,7 +48,7 @@ def make_synthetic_image(width: int = 3840, height: int = 2160, seed: int = 42) 
 
 
 def resize_cover_rgb(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
-    """Redimensiona manteniendo proporcion y recorta al centro sin deformar."""
+    """Resize keeping the aspect ratio, then crop the center."""
     img = img.convert("RGB")
     src_w, src_h = img.size
     if (src_w, src_h) == (target_w, target_h):
@@ -68,7 +68,7 @@ def find_source_image(data_dir: Path, explicit_path: str | None) -> Path | None:
     if explicit_path:
         p = Path(explicit_path)
         if not p.exists():
-            raise FileNotFoundError(f"No existe la imagen indicada: {p}")
+            raise FileNotFoundError(f"Image not found: {p}")
         return p
 
     exts = {".jpg", ".jpeg", ".png"}
@@ -86,12 +86,12 @@ def save_png(img: Image.Image, path: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Genera imagenes estandar y lotes en data/ para benchmarking.")
-    parser.add_argument("--input", type=str, default=None, help="Imagen fuente opcional (.jpg/.png).")
-    parser.add_argument("--output-dir", type=str, default="data", help="Carpeta de salida (por defecto: data).")
-    parser.add_argument("--batch", type=int, default=0, help="Numero de imagenes 1080p extra para pruebas por lote.")
-    parser.add_argument("--seed", type=int, default=42, help="Semilla para la imagen sintetica.")
-    parser.add_argument("--synthetic", action="store_true", help="Fuerza usar la imagen sintetica aunque haya fotos en data/.")
+    parser = argparse.ArgumentParser(description="Build the benchmark images (1080p, 4K, 8K and a batch) in data/.")
+    parser.add_argument("--input", type=str, default=None, help="Optional source image (.jpg/.png).")
+    parser.add_argument("--output-dir", type=str, default="data", help="Output folder (default: data).")
+    parser.add_argument("--batch", type=int, default=0, help="Number of extra 1080p images for the batch experiment.")
+    parser.add_argument("--seed", type=int, default=42, help="Seed of the synthetic image.")
+    parser.add_argument("--synthetic", action="store_true", help="Use the synthetic image even if data/ holds a photo.")
     args = parser.parse_args()
 
     out_dir = Path(args.output_dir)
@@ -99,10 +99,10 @@ def main() -> None:
 
     src_path = None if args.synthetic else find_source_image(out_dir, args.input)
     if src_path is not None:
-        print(f"Usando imagen base real: {src_path}")
-        base_img = Image.open(src_path).convert("RGB")
+        print(f"Source photo: {src_path}")
+        base_img = ImageOps.exif_transpose(Image.open(src_path)).convert("RGB")
     else:
-        print("No se encontro imagen real (o se indico --synthetic). Generando base sintetica 3840x2160...")
+        print("No photo found (or --synthetic given): building a 3840x2160 synthetic image...")
         base_img = make_synthetic_image(3840, 2160, seed=args.seed)
 
     targets = [
@@ -110,7 +110,7 @@ def main() -> None:
         ("bench_4k.png", 3840, 2160),
         ("bench_8k.png", 7680, 4320),
     ]
-    print("Generando resoluciones estandar:")
+    print("Standard resolutions:")
     for filename, w, h in targets:
         img_resized = resize_cover_rgb(base_img, w, h)
         save_png(img_resized, out_dir / filename)
@@ -118,7 +118,7 @@ def main() -> None:
     if args.batch > 0:
         batch_dir = out_dir / "batch_1080p"
         batch_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Generando lote de {args.batch} imagenes 1080p en {batch_dir}:")
+        print(f"Batch of {args.batch} 1080p images in {batch_dir}:")
         base_1080 = resize_cover_rgb(base_img, 1920, 1080)
         base_arr = np.asarray(base_1080)
 
@@ -134,7 +134,7 @@ def main() -> None:
                     variant = ImageOps.flip(variant)
             save_png(variant, batch_dir / f"img_{i:02d}.png")
 
-    print("Dataset listo.")
+    print("Dataset ready.")
 
 
 if __name__ == "__main__":

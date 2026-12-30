@@ -46,21 +46,21 @@ def append_csv(csv_path: str, row: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Benchmark de procesamiento por lote de imagenes en Python.")
+    parser = argparse.ArgumentParser(description="Batch benchmark: one image per worker, PNG I/O included.")
     parser.add_argument("--input-dir", default="data/batch_1080p")
     parser.add_argument("--output-dir", default="output/batch_tmp")
     parser.add_argument("--filter", default="gauss9")
     parser.add_argument("--mode", choices=("seq", "mp", "joblib"), required=True)
     parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument("--no-write", action="store_true", help="Omitir escritura PNG de salida.")
+    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--no-write", action="store_true", help="Skip writing the output PNGs.")
     parser.add_argument("--csv", default="")
     args = parser.parse_args()
 
     in_dir = Path(args.input_dir)
     files = sorted(p for p in in_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
     if not files:
-        raise FileNotFoundError(f"No hay imagenes en {in_dir}")
+        raise FileNotFoundError(f"No images in {in_dir}")
 
     write_out = not args.no_write
     out_dir = Path(args.output_dir)
@@ -72,7 +72,7 @@ def main() -> None:
     times_ms: list[float] = []
 
     if args.mode == "seq":
-        # Warm-up de cache de disco (1 imagen)
+        # Warm up the disk cache (1 image)
         _process_one(tasks[0])
         for _ in range(args.runs):
             t0 = time.perf_counter()
