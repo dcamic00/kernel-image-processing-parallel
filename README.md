@@ -12,12 +12,13 @@ The technical report is in [`report/report.pdf`](report/report.pdf).
 
 Intel Core i7-1255U (2 P-cores + 8 E-cores), 1080p image, 9×9 Gaussian, median of 5 runs:
 
-| C++ version | Threads | Time | Speedup over the sequential loop |
+| Version | Threads | Time | Speedup over the sequential loop |
 |---|---:|---:|---:|
-| Sequential | 1 | 189.6 ms | 1.0 |
-| SoA + SIMD | 1 | 42.9 ms | 4.4 |
-| Separable + SIMD | 1 | 13.0 ms | 14.6 |
-| Separable + SIMD | 8 | 5.1 ms | 37.5 |
+| Sequential C++ | 1 | 189.4 ms | 1.0 |
+| C++, SoA + SIMD | 1 | 42.5 ms | 4.5 |
+| C++, separable + SIMD | 1 | 12.7 ms | 15.0 |
+| C++, separable + SIMD | 12 | 4.9 ms | 39.0 |
+| Python, Numba separable | 10 | 5.3 ms | 36.1 |
 
 All the results are in [`results/summary_table.md`](results/summary_table.md), and the figures in `results/plots/`.
 
@@ -88,6 +89,7 @@ python scripts/plot_results.py      # figures and summary table
 | `tests/` | Edge cases: images smaller than the kernel |
 | `results/` | Measurements (CSV), summary table and figures |
 | `report/` | Technical report (LaTeX and PDF) |
+| `presentation/` | Slides |
 
 ## Credits
 

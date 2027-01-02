@@ -52,8 +52,8 @@ Jes\'us C\'anovas\\
 We parallelize the filtering of images with small kernels (sharpening, box blur and Gaussian blur) using
 two approaches: C++ with OpenMP and SIMD instructions, and Python with multiprocessing, Joblib and Numba.
 On a 10-core hybrid laptop CPU, the best C++ version filters a 1080p image with a $9\times9$ Gaussian in
-5.1\,ms, 37 times faster than the sequential loop. Only a factor of 2.6 comes from the threads: vectorizing
-a branch-free loop gives 4.4 and splitting the kernel into two one-dimensional passes gives 3.3. A simple
+4.9\,ms, 39 times faster than the sequential loop. Only a factor of 2.6 comes from the threads: vectorizing
+a branch-free loop gives 4.5 and splitting the kernel into two one-dimensional passes gives 3.4. A simple
 model of memory traffic shows why more threads do not help: all the fast versions stop at about 30\,GB/s,
 whatever the kernel size. \pending{one sentence with the final Python result}
 \end{abstract}
@@ -246,10 +246,10 @@ floating-point additions, which changes the rounding.
 
 \subsection{Where the speedup comes from}
 
-The best C++ version is 37 times faster than the sequential one, but it would be wrong to attribute this to
+The best C++ version is 39 times faster than the sequential one, but it would be wrong to attribute this to
 OpenMP. Figure~\ref{fig:breakdown} separates the three contributions. With a single thread, the SoA layout with
-the vectorized loop is already 4.4 times faster, and the separable algorithm multiplies this by 3.3. The threads
-add a factor of 2.6. In 4K the factors are almost the same: 4.6, 3.2 and 2.6.
+the vectorized loop is already 4.5 times faster, and the separable algorithm multiplies this by 3.4. The threads
+add a factor of 2.6. In 4K the factors are similar: 4.7, 3.0 and 2.7.
 
 \begin{figure}[t]
 \begin{center}
@@ -259,7 +259,7 @@ add a factor of 2.6. In 4K the factors are almost the same: 4.6, 3.2 and 2.6.
 \label{fig:breakdown}
 \end{figure}
 
-The first factor mixes two effects, the vector instructions and the loop without branches.
+The first factor combines two changes, the vector instructions and the loop without branches.
 \pending{Jes\'us: experiment with and without SIMD to separate them}
 
 \subsection{Strong scaling}
@@ -278,11 +278,11 @@ for C++.
 \cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(l){8-10}
 $p$ & $S$ & $E$ & $e$ & $S$ & $E$ & $e$ & $S$ & $E$ & $e$ \\
 \midrule
-2  & 2.0 & 100 & .00 & 2.0 & 101 & .00 & 1.8 & 91 & .10 \\
-4  & 2.9 & 74  & .12 & 2.8 & 70  & .14 & 2.2 & 55 & .28 \\
-8  & 4.8 & 61  & .09 & 4.4 & 56  & .11 & 2.6 & 33 & .29 \\
-10 & 5.7 & 57  & .09 & 5.1 & 51  & .11 & 2.6 & 26 & .31 \\
-12 & 6.1 & 51  & .09 & 4.7 & 39  & .14 & 2.5 & 21 & .34 \\
+2  & 2.0 & 100 & .00 & 1.6 & 82 & .22 & 1.7 & 83 & .20 \\
+4  & 3.0 & 75  & .11 & 2.7 & 68 & .16 & 1.9 & 48 & .36 \\
+8  & 4.8 & 60  & .10 & 4.5 & 56 & .11 & 2.6 & 32 & .30 \\
+10 & 5.4 & 54  & .10 & 4.8 & 48 & .12 & 2.7 & 27 & .30 \\
+12 & 6.0 & 50  & .09 & 4.7 & 39 & .14 & 2.6 & 22 & .33 \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -290,14 +290,15 @@ $p$ & $S$ & $E$ & $e$ & $S$ & $E$ & $e$ & $S$ & $E$ & $e$ \\
 \label{tab:scaling}
 \end{table}
 
-\textbf{Up to 2 threads} the speedup is almost ideal. The processor has two P-cores, so each thread can use a
-fast one. \textbf{From 4 threads} the efficiency falls to between 55\% and 74\%: the new threads run on the
-slower E-cores or share a P-core. The ideal line $S=p$ assumes that all cores are equal, so on a hybrid CPU it
-cannot be reached. \textbf{Beyond 10 threads} there are no free cores left, and the improvement is small or
-negative.
+\textbf{With 2 threads} the speedup of the AoS version is ideal. The processor has two P-cores, so each thread can
+use a fast one. The vectorized versions reach between 1.6 and 1.8. This value depends on where Windows places the
+threads: in a previous run of the same experiment, the SoA version reached 2.0 in 4K. \textbf{From 4 threads} the
+efficiency falls to between 48\% and 75\%: the new threads run on the slower E-cores or share a P-core. The ideal
+line $S=p$ assumes that all cores are equal, so on a hybrid CPU it cannot be reached. \textbf{Beyond 10 threads}
+there are no free cores left, and the improvement is small or negative.
 
-The separable version is always the fastest in absolute time, but it is also the one that scales worst: it stops
-improving at 8 threads. The next section explains why.
+The separable version is always the fastest in absolute time, but it is also the one that scales worst: it
+hardly improves beyond 8 threads. The next section explains why.
 
 \begin{figure*}[t]
 \begin{center}
@@ -317,7 +318,7 @@ once, whatever the value of $K$. With three channels this is 36 bytes per pixel.
 passes, so it moves 72 bytes per pixel.
 
 Table~\ref{tab:memory} multiplies these values by the measured throughput. All the separable versions, and the
-$3\times3$ filters in 2D, give the same value of about 30\,GB/s, although their number of operations is very
+$3\times3$ filters in 2D, give almost the same value, about 30\,GB/s, although their number of operations is very
 different. This is the behavior that the roofline model~\cite{Williams09} predicts for a program limited by
 memory bandwidth. The limit is also reasonable for this memory. One channel of DDR4-3200 provides at most
 $8\cdot3.2=25.6$\,GB/s, and two channels provide 51.2\,GB/s. Our estimate is above the limit of one channel, so
@@ -330,15 +331,15 @@ both are in use, and it is 59\% of the nominal maximum of the two.
 \toprule
 Version & Kernel & ms & Mpixel/s & GB/s \\
 \midrule
-SoA 2D    & Sharpen $3\times3$   & 2.48  & 834 & \textbf{30.0} \\
-SoA 2D    & Box $3\times3$       & 2.44  & 851 & \textbf{30.6} \\
-SoA 2D    & Gauss $3\times3$     & 2.50  & 831 & \textbf{29.9} \\
-SoA 2D    & Gauss $9\times9$     & 8.30  & 250 & 9.0 \\
-SoA 2D    & Gauss $15\times15$   & 20.30 & 102 & 3.7 \\
-Separable & Box $3\times3$       & 4.96  & 418 & \textbf{30.1} \\
-Separable & Gauss $3\times3$     & 4.66  & 445 & \textbf{32.0} \\
-Separable & Gauss $9\times9$     & 4.99  & 415 & \textbf{29.9} \\
-Separable & Gauss $15\times15$   & 5.28  & 393 & \textbf{28.3} \\
+SoA 2D    & Sharpen $3\times3$   & 2.49  & 832 & \textbf{30.0} \\
+SoA 2D    & Box $3\times3$       & 2.57  & 807 & \textbf{29.1} \\
+SoA 2D    & Gauss $3\times3$     & 2.58  & 805 & \textbf{29.0} \\
+SoA 2D    & Gauss $9\times9$     & 7.15  & 290 & 10.4 \\
+SoA 2D    & Gauss $15\times15$   & 21.47 & 97  & 3.5 \\
+Separable & Box $3\times3$       & 4.99  & 415 & \textbf{29.9} \\
+Separable & Gauss $3\times3$     & 4.73  & 439 & \textbf{31.6} \\
+Separable & Gauss $9\times9$     & 5.14  & 404 & \textbf{29.1} \\
+Separable & Gauss $15\times15$   & 5.59  & 371 & \textbf{26.7} \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -347,7 +348,7 @@ Separable & Gauss $15\times15$   & 5.28  & 393 & \textbf{28.3} \\
 \end{table}
 
 This explains three results. First, the separable version saturates early, because a few threads are enough to
-use all the bandwidth. Second, its time hardly depends on the kernel size (4.7 to 5.3\,ms). Third, for
+use all the bandwidth. Second, its time hardly depends on the kernel size (4.7 to 5.6\,ms). Third, for
 $3\times3$ kernels the separable version is almost twice as \emph{slow} as the 2D one, because it saves few
 operations and moves twice the data. By contrast, the 2D version with larger kernels is limited by computation,
 uses a small part of the bandwidth and scales better.
@@ -365,16 +366,17 @@ uses a small part of the bandwidth and scales better.
 Figure~\ref{fig:scheduling} compares the schedules in 4K with 12 threads. All rows have the same cost, so on a
 CPU with equal cores \texttt{static} would be the natural choice. Here the cores are different.
 
-In the 2D version, which is limited by computation, \texttt{dynamic} takes 30.5\,ms and \texttt{static}
-34.2\,ms. With \texttt{static} every thread receives the same number of rows, and the threads on P-cores have to
-wait for the others. Large static chunks are the worst option (38.5\,ms with 32 rows).
+In the 2D version, which is limited by computation, \texttt{dynamic} is better: with the default chunks it takes
+31.5\,ms and \texttt{static} 35.6\,ms. With \texttt{static} every thread receives the same number of rows, and the
+threads on P-cores have to wait for the others. The chunk size changes little: all the \texttt{static}
+configurations take between 35.6 and 37.5\,ms, and all the \texttt{dynamic} ones between 31.5 and 33.5\,ms.
 
-In the separable version the schedule hardly matters: except for small static chunks, all results are between
-19.7 and 21.0\,ms. The limit is the memory, and distributing the rows better does not provide more bandwidth.
-The slowest case is \texttt{static} with chunks of one row (23.2\,ms).
+In the separable version the schedule hardly matters: with one exception, all the configurations take between 19.6
+and 21.1\,ms. The limit is the memory, and distributing the rows better does not provide more bandwidth. The
+exception is \texttt{static} with chunks of one row, which is slower and much less stable ($27.5\pm3.9$\,ms).
 
 For \texttt{dynamic} and \texttt{guided}, the default chunk is one row, so the first two groups of bars repeat
-the same configuration. They differ by up to 5\%, which gives an idea of the uncertainty of the comparison.
+the same configuration. They differ by up to 4\%, which gives an idea of the uncertainty of the comparison.
 
 \begin{figure*}[t]
 \begin{center}
@@ -393,16 +395,17 @@ $K/2$ times faster. NumPy follows this prediction closely. The C++ version stays
 
 \subsection{Python}
 
-\textbf{Processes.} The versions with multiprocessing and Joblib improve little: the best speedup is 1.7 for the
-2D algorithm and 1.3 for the separable one in 1080p, and 1.4 in 4K. The reason is the communication. With a
-single process, multiprocessing takes 394\,ms and NumPy 261\,ms for the same computation. The other 133\,ms are
-spent mainly on serializing and copying 25\,MB to the worker process and 25\,MB back. This cost does not decrease
-with more processes, so it acts as the serial part in Amdahl's law: even with unlimited processes the speedup
-could not exceed $261/133\approx2$.
+\textbf{Processes.} The versions with multiprocessing and Joblib improve little: in 1080p the best speedup is 2.0 for
+the 2D algorithm and 1.3 for the separable one, and in 4K the separable one reaches 1.4. The reason is the
+communication. With a single process, the separable multiprocessing version takes 351\,ms, and the version with
+shared memory, which runs the same code without copying the image, 216\,ms. The other 135\,ms are the cost of
+serializing and copying 25\,MB to the worker process and 25\,MB back. This cost does not decrease with more
+processes, so it acts as the serial part in Amdahl's law: even with unlimited processes, the speedup over NumPy
+(248\,ms) could not exceed $248/135\approx1.8$.
 
 \textbf{One image per process.} The same tools work better when each process receives only the path of a file and
 does all the work: read the PNG, filter it and write the result. With 16 images and 8 processes the speedup is
-3.1 (from 9.9 to 3.2\,s, Fig.~\ref{fig:batch}). No pixels are sent between processes, so the lesson is to
+2.8 (from 9.3 to 3.3\,s, Fig.~\ref{fig:batch}). No pixels are sent between processes, so the lesson is to
 divide the work where little data has to move.
 
 \begin{figure}[t]
@@ -426,22 +429,23 @@ fraction that would explain the measured values~\cite{Karp90}:
 e=\frac{1/S-1/p}{1-1/p}.
 \label{eq:karp}
 \end{equation}
-If the cause were serial code, $e$ would be constant. For the AoS version it is nearly constant from 4 threads
-($\approx0.1$), and reflects mainly the slower cores. For the separable version it grows from 0.10 to 0.34
-(Table~\ref{tab:scaling}). A growing $e$ indicates that the threads compete for a resource, which agrees with
-the memory limit found in Section~\ref{sec:memory}.
+From 4 threads, $e$ is about 0.1 for the AoS version and 0.3 for the separable one (Table~\ref{tab:scaling}),
+although neither has serial code. Moreover, in 1080p the value of the separable version grows from 0.10 with 2
+threads to 0.33 with 12, while a real serial fraction would be constant. Here $e$ measures other causes: in the AoS
+version, mainly the slower cores; in the separable version, also the competition of the threads for the memory,
+which agrees with the limit found in Section~\ref{sec:memory}.
 
 \textbf{Gustafson's law}~\cite{Gustafson88} says that larger problems make better use of the processors when the
 serial part does not grow. Here it does not help the separable version: with four times more pixels, the
-throughput is the same (410 and 416\,Mpixel/s), because the memory traffic grows as much as the image. The
-versions with processes do improve slightly in 4K.
+throughput is almost the same (427 and 419\,Mpixel/s), because the memory traffic grows as much as the image. The
+versions with processes do improve slightly in 4K, from 1.3 to 1.4.
 
-\textbf{Overheads.} In C++ the overhead of the threads is small, since the efficiency with 2 threads is above
-90\% in 4K. In Python with processes, copying the data dominates.
+\textbf{Overheads.} In C++ the overhead of creating the threads is small, since the AoS version has an efficiency
+of 99\% with 2 threads. In Python with processes, copying the data dominates.
 
 \textbf{Limitations.} (1) The measurements come from one laptop, whose frequency changes with the temperature.
-Configurations measured in two experiments usually agree within 5\%, but the SoA version with 12 threads in 1080p
-gave 6.7 and 8.3\,ms. (2) We do not control on which core each thread runs, because the OpenMP library of GCC does
+Configurations measured in two experiments usually agree within 6\%, but the AoS version with 12 threads in 1080p
+gave 38 and 45\,ms. (2) We do not control on which core each thread runs, because the OpenMP library of GCC does
 not support thread affinity on Windows. (3) The memory traffic is an estimate and was not measured with hardware
 counters.
 
@@ -453,8 +457,8 @@ number of operations does not predict the time when the limit is the memory.
 \section{Conclusions}
 
 We implemented image filtering with OpenMP and with Python, and checked that all versions give the same result.
-The best configuration for large kernels is the separable version with SoA layout, SIMD and 8 to 10 threads:
-5.1\,ms in 1080p and 19.9\,ms in 4K, 37 and 39 times faster than the sequential loop. For $3\times3$ kernels the
+The best configuration for large kernels is the separable version with SoA layout, SIMD and 8 to 12 threads:
+4.9\,ms in 1080p and 19.8\,ms in 4K, 39 and 38 times faster than the sequential loop. For $3\times3$ kernels the
 2D version is better. The schedule is only important when the computation is the limit, and then \texttt{dynamic}
 is the best choice on a hybrid CPU. \pending{Python conclusion}
 
