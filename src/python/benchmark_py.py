@@ -17,9 +17,13 @@ from joblib import Parallel
 
 import conv_python as cp
 
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import shared_memory
+
 MODES = (
     "numpy_2d", "numpy_sep",
     "mp_2d", "mp_sep",
+    "shm_sep", "threads_sep",
     "joblib_2d", "joblib_sep",
     "numba_2d", "numba_sep",
 )
@@ -89,6 +93,41 @@ def run_mode(src: np.ndarray, kernel: dict, args) -> tuple[np.ndarray, list[floa
         fn = cp.conv2d_joblib if args.mode == "joblib_2d" else cp.conv2d_joblib_sep
         with Parallel(n_jobs=n, backend="loky") as parallel:
             out, times = measure(lambda: fn(src, kernel, n, parallel), args)
+        return out, times, n, "strip_halo"
+
+    if args.mode == "shm_sep":
+        shm_src = shared_memory.SharedMemory(create=True, size=src.nbytes)
+        shm_dst = shared_memory.SharedMemory(create=True, size=src.nbytes)
+        src_view = np.ndarray(src.shape, dtype=src.dtype, buffer=shm_src.buf)
+        dst_view = np.ndarray(src.shape, dtype=src.dtype, buffer=shm_dst.buf)
+        out_view = None
+        try:
+            np.copyto(src_view, src)
+            pool = mp.Pool(
+                processes=n,
+                initializer=cp._init_shm_worker,
+                initargs=(shm_src.name, shm_dst.name, src.shape),
+            )
+            try:
+                out_view, times = measure(
+                    lambda: cp.conv2d_shm_sep(dst_view, kernel, n, pool), args
+                )
+                out = out_view.copy()
+            finally:
+                pool.close()
+                pool.join()
+        finally:
+            del src_view, dst_view, out_view
+            shm_src.close()
+            shm_dst.close()
+            shm_src.unlink()
+            shm_dst.unlink()
+        return out, times, n, "strip_halo"
+
+    if args.mode == "threads_sep":
+        dst = np.empty_like(src)
+        with ThreadPoolExecutor(max_workers=n) as executor:
+            out, times = measure(lambda: cp.conv2d_threads_sep(src, dst, kernel, n, executor), args)
         return out, times, n, "strip_halo"
 
     n = cp.set_numba_threads_safe(n)
