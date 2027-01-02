@@ -219,46 +219,50 @@ def _numba_conv2d_kernel(src: np.ndarray, dst: np.ndarray, kw: np.ndarray, K: in
     h = src.shape[1]
     w = src.shape[2]
     zero = np.float32(0.0)
+    n = w - 2 * r
 
     for y in prange(h):
         for c in range(3):
+            dst_row = dst[c, y]
             if w <= 2 * r:
                 for x in range(w):
                     acc = zero
                     for ky in range(K):
-                        sy = _clamp_idx(y + ky - r, h)
+                        src_row = src[c, _clamp_idx(y + ky - r, h)]
                         for kx in range(K):
                             sx = _clamp_idx(x + kx - r, w)
-                            acc += kw[ky, kx] * src[c, sy, sx]
-                    dst[c, y, x] = acc
+                            acc += kw[ky, kx] * src_row[sx]
+                    dst_row[x] = acc
             else:
                 for x in range(r):
                     acc = zero
                     for ky in range(K):
-                        sy = _clamp_idx(y + ky - r, h)
+                        src_row = src[c, _clamp_idx(y + ky - r, h)]
                         for kx in range(K):
                             sx = _clamp_idx(x + kx - r, w)
-                            acc += kw[ky, kx] * src[c, sy, sx]
-                    dst[c, y, x] = acc
+                            acc += kw[ky, kx] * src_row[sx]
+                    dst_row[x] = acc
 
-                for x in range(r, w - r):
-                    dst[c, y, x] = zero
+                dst_in = dst_row[r:w - r]
+                for x in range(n):
+                    dst_in[x] = zero
                 for ky in range(K):
                     sy = _clamp_idx(y + ky - r, h)
+                    src_row = src[c, sy]
                     for kx in range(K):
                         wval = kw[ky, kx]
-                        off = kx - r
-                        for x in range(r, w - r):
-                            dst[c, y, x] += wval * src[c, sy, x + off]
+                        src_in = src_row[kx:kx + n]
+                        for x in range(n):
+                            dst_in[x] += wval * src_in[x]
 
                 for x in range(w - r, w):
                     acc = zero
                     for ky in range(K):
-                        sy = _clamp_idx(y + ky - r, h)
+                        src_row = src[c, _clamp_idx(y + ky - r, h)]
                         for kx in range(K):
                             sx = _clamp_idx(x + kx - r, w)
-                            acc += kw[ky, kx] * src[c, sy, sx]
-                    dst[c, y, x] = acc
+                            acc += kw[ky, kx] * src_row[sx]
+                    dst_row[x] = acc
 
 
 @njit(parallel=True, fastmath=False, cache=True)
@@ -267,50 +271,56 @@ def _numba_conv_sep_kernel(src: np.ndarray, tmp: np.ndarray, dst: np.ndarray,
     h = src.shape[1]
     w = src.shape[2]
     zero = np.float32(0.0)
+    n = w - 2 * r
 
     # Pass 1: horizontal 1D (src -> tmp)
     for y in prange(h):
         for c in range(3):
+            src_row = src[c, y]
+            tmp_row = tmp[c, y]
             if w <= 2 * r:
                 for x in range(w):
                     acc = zero
                     for kx in range(K):
                         sx = _clamp_idx(x + kx - r, w)
-                        acc += w1d[kx] * src[c, y, sx]
-                    tmp[c, y, x] = acc
+                        acc += w1d[kx] * src_row[sx]
+                    tmp_row[x] = acc
             else:
                 for x in range(r):
                     acc = zero
                     for kx in range(K):
                         sx = _clamp_idx(x + kx - r, w)
-                        acc += w1d[kx] * src[c, y, sx]
-                    tmp[c, y, x] = acc
+                        acc += w1d[kx] * src_row[sx]
+                    tmp_row[x] = acc
 
-                for x in range(r, w - r):
-                    tmp[c, y, x] = zero
+                tmp_in = tmp_row[r:w - r]
+                for x in range(n):
+                    tmp_in[x] = zero
                 for kx in range(K):
                     wval = w1d[kx]
-                    off = kx - r
-                    for x in range(r, w - r):
-                        tmp[c, y, x] += wval * src[c, y, x + off]
+                    src_in = src_row[kx:kx + n]
+                    for x in range(n):
+                        tmp_in[x] += wval * src_in[x]
 
                 for x in range(w - r, w):
                     acc = zero
                     for kx in range(K):
                         sx = _clamp_idx(x + kx - r, w)
-                        acc += w1d[kx] * src[c, y, sx]
-                    tmp[c, y, x] = acc
+                        acc += w1d[kx] * src_row[sx]
+                    tmp_row[x] = acc
 
     # Pass 2: vertical 1D (tmp -> dst)
     for y in prange(h):
         for c in range(3):
+            dst_row = dst[c, y]
             for x in range(w):
-                dst[c, y, x] = zero
+                dst_row[x] = zero
             for ky in range(K):
                 sy = _clamp_idx(y + ky - r, h)
+                tmp_row = tmp[c, sy]
                 wval = w1d[ky]
                 for x in range(w):
-                    dst[c, y, x] += wval * tmp[c, sy, x]
+                    dst_row[x] += wval * tmp_row[x]
 
 
 def set_numba_threads_safe(threads: int) -> int:
