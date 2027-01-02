@@ -104,7 +104,9 @@ inline void conv2d_row_soa(const float* src, float* dst_row, int y, int w, int h
         for (int kx = 0; kx < K; ++kx) {
             const float kw = krow[kx];
             const int offset = kx - r;
+            #ifndef NO_SIMD
             #pragma omp simd
+            #endif            
             for (int x = r; x < w - r; ++x) {
                 dst_row[x] += kw * srow[x + offset];
             }
@@ -169,7 +171,9 @@ inline void conv1d_h_row(const float* srow, float* trow, int w, const Kernel2D& 
     for (int kx = 0; kx < K; ++kx) {
         const float kw = w1d[kx];
         const int offset = kx - r;
+        #ifndef NO_SIMD
         #pragma omp simd
+        #endif
         for (int x = r; x < w - r; ++x) {
             trow[x] += kw * srow[x + offset];
         }
@@ -196,7 +200,9 @@ inline void conv1d_v_row(const float* tmp, float* drow, int y, int w, int h, con
         const int sy = clamp_idx(y + ky - r, h);
         const float kw = w1d[ky];
         const float* trow = tmp + static_cast<std::size_t>(sy) * w;
+        #ifndef NO_SIMD
         #pragma omp simd
+        #endif
         for (int x = 0; x < w; ++x) {
             drow[x] += kw * trow[x];
         }

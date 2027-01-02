@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CPP_EXE = ROOT / "conv_cpp.exe"
+CPP_NOSIMD_EXE = ROOT / "conv_cpp_nosimd.exe"
 PY_DIR = ROOT / "src" / "python"
 DATA = ROOT / "data"
 RESULTS = ROOT / "results"
@@ -29,8 +30,8 @@ SEQ_TARGET_MS = 10000
 
 
 def cpp(csv: str, img: str, flt: str, mode: str, threads: int = 1, sched: str = "static",
-        chunk: int = 0, target: int = TARGET_MS) -> list[str]:
-    return [str(CPP_EXE), "--input", str(IMG[img]), "--filter", flt, "--mode", mode,
+        chunk: int = 0, target: int = TARGET_MS, exe: Path = CPP_EXE) -> list[str]:
+    return [str(exe), "--input", str(IMG[img]), "--filter", flt, "--mode", mode,
             "--threads", str(threads), "--schedule", sched, "--chunk", str(chunk),
             "--target-ms", str(target), "--runs", str(RUNS), "--csv", str(RESULTS / csv)]
 
@@ -98,7 +99,18 @@ def exp5() -> tuple[str, list]:
     return f, jobs
 
 
-EXPERIMENTS = {"exp1": exp1, "exp2": exp2, "exp3": exp3, "exp4": exp4, "exp5": exp5}
+def exp6() -> tuple[str, list]:
+    """SIMD ablation (with vs without vectorization), 1 thread, gauss9."""
+    f = "exp6_simd_ablation.csv"
+    jobs = []
+    for img in ("1080p", "4k"):
+        for exe in (CPP_EXE, CPP_NOSIMD_EXE):
+            jobs.append(cpp(f, img, "gauss9", "seq", 1, exe=exe))
+            jobs += [cpp(f, img, "gauss9", m, 1, exe=exe) for m in ("omp_soa", "omp_sep")]
+    return f, jobs
+
+
+EXPERIMENTS = {"exp1": exp1, "exp2": exp2, "exp3": exp3, "exp4": exp4, "exp5": exp5, "exp6": exp6}
 
 
 def main() -> None:
@@ -108,7 +120,10 @@ def main() -> None:
     p.add_argument("--cooldown", type=float, default=2.0, help="Pause between configurations (s).")
     args = p.parse_args()
 
-    missing = [str(x) for x in (CPP_EXE, *IMG.values(), DATA / "batch_1080p") if not x.exists()]
+    required = [CPP_EXE, *IMG.values(), DATA / "batch_1080p"]
+    if "exp6" in args.only:
+        required.append(CPP_NOSIMD_EXE)
+    missing = [str(x) for x in required if not x.exists()]
     if missing:
         sys.exit("Missing files (run make and scripts/generate_dataset.py --batch 16 first):\n  "
                  + "\n  ".join(missing))
