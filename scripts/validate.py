@@ -100,14 +100,6 @@ def main() -> None:
                 "--threads", "8" if mode.startswith(("mp_", "joblib_", "shm_")) else "12",
                 "--warmup", "1", "--runs", "1", "--compare", str(ref_png),
             ]
-
-        for mode in py_modes:
-            cmd = [
-                sys.executable, str(BENCH_PY),
-                "--input", str(INPUT_IMG), "--filter", flt, "--mode", mode,
-                "--threads", "8" if mode.startswith(("mp_", "joblib_")) else "12",
-                "--warmup", "1", "--runs", "1", "--compare", str(ref_png),
-            ]
             if mode != "numpy_2d":
                 cmd.append("--verify")
             out = run_cmd(cmd)

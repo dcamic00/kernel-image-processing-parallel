@@ -29,8 +29,8 @@ SERIES = {
     "python:numba_sep": ("Numba separable", "#00b894", "*", "python:numba_sep"),
     "python:mp_2d": ("multiprocessing 2D", "#ec4647", "v", "python:numpy_2d"),
     "python:mp_sep": ("multiprocessing separable", "#f2a600", "D", "python:numpy_sep"),
-    "python:shm_sep": ("Shared memory separable", "#0097a7", "d", "python:numpy_sep"),
-    "python:threads_sep": ("ThreadPool separable", "#8c564b", "<", "python:numpy_sep"),
+    "python:shm_sep": ("Shared memory separable", "#257de0", "d", "python:numpy_sep"),
+    "python:threads_sep": ("NumPy threads separable", "#008a17", "<", "python:numpy_sep"),
     "python:joblib_sep": ("Joblib separable", "#ee7fac", "P", "python:numpy_sep"),
 }
 BASELINES = {
@@ -115,7 +115,7 @@ def fig_speedup(data: dict[str, pd.DataFrame]) -> None:
 
 def fig_best_time(data: dict[str, pd.DataFrame]) -> None:
     """Fastest configuration of each implementation; T = threads, P = processes."""
-    fig, axes = plt.subplots(1, len(data), figsize=(FULL, 2.7), sharey=True, squeeze=False, layout="constrained")
+    fig, axes = plt.subplots(1, len(data), figsize=(FULL, 3.1), sharey=True, squeeze=False, layout="constrained")
     keys = [k for k in NAMES if any((df["key"] == k).any() for df in data.values())]  # same rows in both panels
     for ax, (res, df) in zip(axes[0], data.items()):
         for y, key in enumerate(keys):
@@ -138,18 +138,21 @@ def fig_best_time(data: dict[str, pd.DataFrame]) -> None:
     save(fig, "best_time")
 
 
-def fig_breakdown(df: pd.DataFrame) -> None:
-    """Where the total speedup comes from: SIMD, then algorithm, then threads."""
+def fig_breakdown(df: pd.DataFrame, simd: pd.DataFrame | None) -> None:
+    """Where the total speedup comes from: loop order, SIMD, algorithm, threads."""
     sep = df[df["key"] == "cpp:omp_sep"].nsmallest(1, "ms").iloc[0]
     steps = [
         ("Sequential\n2D", ms(df, "cpp:seq", threads=1)),
-        ("+ SIMD, no\nbranches", ms(df, "cpp:omp_soa", threads=1)),
-        ("+ separable\nkernel", ms(df, "cpp:omp_sep", threads=1)),
-        (f"+ {int(sep['threads'])} OpenMP\nthreads", float(sep["ms"])),
+        ("+ SIMD", ms(df, "cpp:omp_soa", threads=1)),
+        ("+ separable", ms(df, "cpp:omp_sep", threads=1)),
+        (f"+ {int(sep['threads'])} threads", float(sep["ms"])),
     ]
+    if simd is not None:  # the build without SIMD separates the loop reordering from SIMD
+        steps.insert(1, ("+ no\nbranches", ms(simd, "cpp_nosimd:omp_soa", width=1920)))
+    last = len(steps) - 1
     vals = [v for _, v in steps]
     fig, ax = plt.subplots(figsize=(ONE_COL, 2.3), layout="constrained")
-    ax.plot(range(4), vals, "-o", color="#257de0", markersize=6)
+    ax.plot(range(last + 1), vals, "-o", color="#257de0", markersize=6)
     for i, v in enumerate(vals):
         ax.annotate(f"{v:.1f} ms", (i, v), xytext=(5, 5), textcoords="offset points", ha="left", fontsize=7.5)
         if i:
@@ -157,8 +160,8 @@ def fig_breakdown(df: pd.DataFrame) -> None:
                         textcoords="offset points", ha="center", fontsize=8, fontweight="bold")
     ax.set_yscale("log")
     ax.set_ylim(vals[-1] / 2, vals[0] * 2.4)
-    ax.set_xlim(-0.4, 3.8)
-    ax.set_xticks(range(4), [s for s, _ in steps], fontsize=7)
+    ax.set_xlim(-0.4, last + 0.8)
+    ax.set_xticks(range(last + 1), [s for s, _ in steps], fontsize=6.5)
     ax.set_ylabel("Time per pass (ms, log scale)")
     ax.set_title(f"Total: ×{vals[0] / vals[-1]:.1f} (1080p, 9×9 Gaussian)")
     save(fig, "breakdown")
@@ -255,7 +258,7 @@ def fig_filters() -> None:
     save(fig, "filters")
 
 
-def write_summary(data: dict[str, pd.DataFrame]) -> None:
+def write_summary(data: dict[str, pd.DataFrame], simd: pd.DataFrame | None) -> None:
     lines = [
         "# Results: 9×9 Gaussian", "",
         "`Speedup` compares with the sequential version of the *same* algorithm, so it measures only the",
@@ -275,6 +278,13 @@ def write_summary(data: dict[str, pd.DataFrame]) -> None:
                 mpx = r["width"] * r["height"] / 1e3 / r["ms"]
                 lines.append(f"| {NAMES[key]} | {p} | {r['ms']:.2f} | {r['std']:.2f} | {mpx:.1f} | {s:.2f} | "
                              f"{100 * s / p:.0f}% | {e} | {t_cpp / r['ms']:.2f} |")
+    if simd is not None:
+        lines += ["", "## Effect of SIMD (1 thread)", "",
+                  "| Image | Version | Without SIMD (ms) | With SIMD (ms) | Gain |", "|---|---|---:|---:|---:|"]
+        for res, width in (("1080p", 1920), ("4K", 3840)):
+            for mode in ("seq", "omp_soa", "omp_sep"):
+                off, on = (ms(simd, f"{lang}:{mode}", width=width) for lang in ("cpp_nosimd", "cpp"))
+                lines.append(f"| {res} | {NAMES['cpp:' + mode]} | {off:.2f} | {on:.2f} | {off / on:.2f} |")
     (RESULTS / "summary_table.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("  [OK] summary_table.md")
 
@@ -283,12 +293,13 @@ def main() -> None:
     PLOTS.mkdir(parents=True, exist_ok=True)
     scaling = {"1080p": load("exp1_scaling_1080p.csv"), "4K": load("exp2_scaling_4k.csv")}
     scaling = {k: v for k, v in scaling.items() if v is not None}
+    simd = load("exp6_simd_ablation.csv")
     if scaling:
         fig_speedup(scaling)
         fig_best_time(scaling)
-        write_summary(scaling)
+        write_summary(scaling, simd)
     if "1080p" in scaling:
-        fig_breakdown(scaling["1080p"])
+        fig_breakdown(scaling["1080p"], simd)
     for name, draw in (("exp3_scheduling_4k.csv", fig_scheduling), ("exp4_kernels_1080p.csv", fig_kernel_size),
                        ("exp5_batch_1080p.csv", fig_batch)):
         df = load(name)

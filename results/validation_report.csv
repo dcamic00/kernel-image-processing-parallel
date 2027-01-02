@@ -16,6 +16,8 @@ box3,python,joblib_2d,0.0,0.0,0,0,0,0.0,PASS
 box3,python,numba_2d,0.0,0.0,0,0,0,0.0,PASS
 box3,python,numpy_sep,6.1e-05,7e-06,0,0,0,0.0,PASS
 box3,python,mp_sep,6.1e-05,7e-06,0,0,0,0.0,PASS
+box3,python,shm_sep,6.1e-05,7e-06,0,0,0,0.0,PASS
+box3,python,threads_sep,6.1e-05,7e-06,0,0,0,0.0,PASS
 box3,python,joblib_sep,6.1e-05,7e-06,0,0,0,0.0,PASS
 box3,python,numba_sep,6.1e-05,7e-06,0,0,0,0.0,PASS
 gauss3,cpp,seq,0.0,0.0,0,0,0,0.0,REF
@@ -28,6 +30,8 @@ gauss3,python,joblib_2d,0.0,0.0,0,0,0,0.0,PASS
 gauss3,python,numba_2d,0.0,0.0,0,0,0,0.0,PASS
 gauss3,python,numpy_sep,0.0,0.0,0,0,0,0.0,PASS
 gauss3,python,mp_sep,0.0,0.0,0,0,0,0.0,PASS
+gauss3,python,shm_sep,0.0,0.0,0,0,0,0.0,PASS
+gauss3,python,threads_sep,0.0,0.0,0,0,0,0.0,PASS
 gauss3,python,joblib_sep,0.0,0.0,0,0,0,0.0,PASS
 gauss3,python,numba_sep,0.0,0.0,0,0,0,0.0,PASS
 gauss9,cpp,seq,0.0,0.0,0,0,0,0.0,REF
@@ -40,6 +44,8 @@ gauss9,python,joblib_2d,0.0,0.0,0,1,13,0.0002,PASS
 gauss9,python,numba_2d,0.0,0.0,0,1,13,0.0002,PASS
 gauss9,python,numpy_sep,0.000153,1.8e-05,1,1,77,0.0012,PASS
 gauss9,python,mp_sep,0.000153,1.8e-05,1,1,77,0.0012,PASS
+gauss9,python,shm_sep,0.000153,1.8e-05,1,1,77,0.0012,PASS
+gauss9,python,threads_sep,0.000153,1.8e-05,1,1,77,0.0012,PASS
 gauss9,python,joblib_sep,0.000153,1.8e-05,1,1,77,0.0012,PASS
 gauss9,python,numba_sep,0.000153,1.8e-05,1,1,77,0.0012,PASS
 gauss15,cpp,seq,0.0,0.0,0,0,0,0.0,REF
@@ -52,5 +58,7 @@ gauss15,python,joblib_2d,0.0,0.0,0,1,19,0.0003,PASS
 gauss15,python,numba_2d,0.0,0.0,0,1,19,0.0003,PASS
 gauss15,python,numpy_sep,0.00029,2.9e-05,1,1,151,0.0024,PASS
 gauss15,python,mp_sep,0.00029,2.9e-05,1,1,151,0.0024,PASS
+gauss15,python,shm_sep,0.00029,2.9e-05,1,1,151,0.0024,PASS
+gauss15,python,threads_sep,0.00029,2.9e-05,1,1,151,0.0024,PASS
 gauss15,python,joblib_sep,0.00029,2.9e-05,1,1,151,0.0024,PASS
 gauss15,python,numba_sep,0.00029,2.9e-05,1,1,151,0.0024,PASS
