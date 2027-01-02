@@ -29,6 +29,8 @@ SERIES = {
     "python:numba_sep": ("Numba separable", "#00b894", "*", "python:numba_sep"),
     "python:mp_2d": ("multiprocessing 2D", "#ec4647", "v", "python:numpy_2d"),
     "python:mp_sep": ("multiprocessing separable", "#f2a600", "D", "python:numpy_sep"),
+    "python:shm_sep": ("Shared memory separable", "#0097a7", "d", "python:numpy_sep"),
+    "python:threads_sep": ("ThreadPool separable", "#8c564b", "<", "python:numpy_sep"),
     "python:joblib_sep": ("Joblib separable", "#ee7fac", "P", "python:numpy_sep"),
 }
 BASELINES = {
@@ -123,7 +125,7 @@ def fig_best_time(data: dict[str, pd.DataFrame]) -> None:
                             fontsize=7, color=MUTED)
                 continue
             row = sub.nsmallest(1, "ms").iloc[0]
-            unit = "P" if key.startswith(("python:mp", "python:joblib")) else "T"
+            unit = "P" if key.startswith(("python:mp", "python:joblib", "python:shm")) else "T"
             ax.plot(row["ms"], y, "o", color=(SERIES.get(key) or BASELINES[key])[1], markersize=6)
             ax.annotate(f"{row['ms']:.1f} ms ({int(row['threads'])}{unit})", (row["ms"], y), xytext=(6, 0),
                         textcoords="offset points", va="center", fontsize=7)

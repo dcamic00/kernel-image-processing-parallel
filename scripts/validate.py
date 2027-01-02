@@ -91,7 +91,15 @@ def main() -> None:
         # 3) Python modes vs numpy_2d and vs the C++ seq PNG
         py_modes = ["numpy_2d", "mp_2d", "joblib_2d", "numba_2d"]
         if is_sep:
-            py_modes += ["numpy_sep", "mp_sep", "joblib_sep", "numba_sep"]
+            py_modes += ["numpy_sep", "mp_sep", "shm_sep", "threads_sep", "joblib_sep", "numba_sep"]
+
+        for mode in py_modes:
+            cmd = [
+                sys.executable, str(BENCH_PY),
+                "--input", str(INPUT_IMG), "--filter", flt, "--mode", mode,
+                "--threads", "8" if mode.startswith(("mp_", "joblib_", "shm_")) else "12",
+                "--warmup", "1", "--runs", "1", "--compare", str(ref_png),
+            ]
 
         for mode in py_modes:
             cmd = [

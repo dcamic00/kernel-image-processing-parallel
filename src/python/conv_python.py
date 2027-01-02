@@ -4,7 +4,9 @@ import numpy as np
 from PIL import Image
 from joblib import Parallel, delayed
 from numba import njit, prange, set_num_threads, config as numba_config
-
+import atexit
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import shared_memory
 
 def make_gaussian_1d(size: int, sigma: float) -> np.ndarray:
     w = np.empty(size, dtype=np.float32)
@@ -201,6 +203,98 @@ def conv2d_joblib_sep(src: np.ndarray, kernel: dict, threads: int, parallel: Par
     tasks = _make_strips(src, threads, r)
     parts = parallel(delayed(_worker_conv_sep)(s, r_, pt, pb, sh, w1d) for (s, r_, pt, pb, sh) in tasks)
     return np.concatenate(parts, axis=1)
+
+
+# --- 2b) Shared memory multiprocessing and ThreadPoolExecutor (separable) ---
+
+def _strip_ranges(h: int, n_chunks: int, r: int) -> list[tuple[int, int, int, int, int, int]]:
+    chunks = max(1, min(n_chunks, h))
+    edges = np.linspace(0, h, chunks + 1, dtype=int)
+    ranges = []
+    for i in range(chunks):
+        y0 = int(edges[i])
+        y1 = int(edges[i + 1])
+        y_start = max(0, y0 - r)
+        y_end = min(h, y1 + r)
+        pad_top = r - (y0 - y_start)
+        pad_bot = r - (y_end - y1)
+        ranges.append((y0, y1, y_start, y_end, pad_top, pad_bot))
+    return ranges
+
+
+def _conv_sep_strip_into(src: np.ndarray, dst: np.ndarray,
+                         y0: int, y1: int, y_start: int, y_end: int,
+                         pad_top: int, pad_bot: int, r: int, w1d: np.ndarray) -> None:
+    K = w1d.shape[0]
+    w = src.shape[2]
+    strip_h = y1 - y0
+    tmp_h = strip_h + 2 * r
+    padded = np.pad(src[:, y_start:y_end, :], ((0, 0), (pad_top, pad_bot), (r, r)), mode="edge")
+    tmp = np.zeros((3, tmp_h, w), dtype=np.float32)
+    for kx in range(K):
+        tmp += w1d[kx] * padded[:, :, kx:kx + w]
+    dst_strip = dst[:, y0:y1, :]
+    dst_strip.fill(0.0)
+    for ky in range(K):
+        dst_strip += w1d[ky] * tmp[:, ky:ky + strip_h, :]
+
+
+_SHM_STATE: dict = {}
+
+
+def _cleanup_shm_worker() -> None:
+    _SHM_STATE.pop("src", None)
+    _SHM_STATE.pop("dst", None)
+    for key in ("src_shm", "dst_shm"):
+        shm = _SHM_STATE.pop(key, None)
+        if shm is not None:
+            shm.close()
+
+
+def _init_shm_worker(src_name: str, dst_name: str, shape: tuple[int, int, int]) -> None:
+    src_shm = shared_memory.SharedMemory(name=src_name)
+    dst_shm = shared_memory.SharedMemory(name=dst_name)
+    _SHM_STATE["src_shm"] = src_shm
+    _SHM_STATE["dst_shm"] = dst_shm
+    _SHM_STATE["src"] = np.ndarray(shape, dtype=np.float32, buffer=src_shm.buf)
+    _SHM_STATE["dst"] = np.ndarray(shape, dtype=np.float32, buffer=dst_shm.buf)
+    atexit.register(_cleanup_shm_worker)
+
+
+def _worker_shm_sep(args: tuple) -> None:
+    y0, y1, y_start, y_end, pad_top, pad_bot, r, w1d = args
+    _conv_sep_strip_into(
+        _SHM_STATE["src"], _SHM_STATE["dst"],
+        y0, y1, y_start, y_end, pad_top, pad_bot, r, w1d,
+    )
+
+
+def conv2d_shm_sep(dst_view: np.ndarray, kernel: dict, threads: int,
+                   pool: mp.pool.Pool) -> np.ndarray:
+    if not kernel["separable"]:
+        raise ValueError(f"Filter '{kernel['name']}' is not separable.")
+    _, h, _ = dst_view.shape
+    r = kernel["radius"]
+    w1d = kernel["w1d"]
+    tasks = [(*rng, r, w1d) for rng in _strip_ranges(h, threads, r)]
+    pool.map(_worker_shm_sep, tasks)
+    return dst_view
+
+
+def conv2d_threads_sep(src: np.ndarray, dst: np.ndarray, kernel: dict,
+                       threads: int, executor: ThreadPoolExecutor) -> np.ndarray:
+    if not kernel["separable"]:
+        raise ValueError(f"Filter '{kernel['name']}' is not separable.")
+    _, h, _ = src.shape
+    r = kernel["radius"]
+    w1d = kernel["w1d"]
+    futures = [
+        executor.submit(_conv_sep_strip_into, src, dst, y0, y1, ys, ye, pt, pb, r, w1d)
+        for (y0, y1, ys, ye, pt, pb) in _strip_ranges(h, threads, r)
+    ]
+    for fut in futures:
+        fut.result()
+    return dst
 
 
 # --- 3) Parallel Numba JIT (shared memory, GIL released) ---

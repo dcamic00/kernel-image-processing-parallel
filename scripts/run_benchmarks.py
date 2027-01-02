@@ -49,7 +49,7 @@ def exp1() -> tuple[str, list]:
     for t in THREADS:
         jobs += [cpp(f, "1080p", "gauss9", m, t) for m in ("omp_aos", "omp_soa", "omp_sep")]
         jobs += [py(f, "1080p", "gauss9", m, t)
-                 for m in ("numba_2d", "numba_sep", "mp_2d", "mp_sep", "joblib_sep")]
+                 for m in ("numba_2d", "numba_sep", "mp_2d", "mp_sep", "shm_sep", "threads_sep", "joblib_sep")]
     return f, jobs
 
 
@@ -60,7 +60,8 @@ def exp2() -> tuple[str, list]:
     jobs += [py(f, "4k", "gauss9", m) for m in ("numpy_2d", "numpy_sep")]
     for t in THREADS:
         jobs += [cpp(f, "4k", "gauss9", m, t) for m in ("omp_aos", "omp_soa", "omp_sep")]
-        jobs += [py(f, "4k", "gauss9", m, t) for m in ("numba_2d", "numba_sep", "mp_sep", "joblib_sep")]
+        jobs += [py(f, "4k", "gauss9", m, t)
+                 for m in ("numba_2d", "numba_sep", "mp_sep", "shm_sep", "threads_sep", "joblib_sep")]
     return f, jobs
 
 
