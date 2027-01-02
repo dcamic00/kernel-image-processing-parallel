@@ -18,6 +18,14 @@
 #include "image_io.hpp"
 #include "kernels.hpp"
 
+#ifdef NO_SIMD
+static constexpr const char* LANG_TAG = "cpp_nosimd";
+static constexpr const char* LOG_TAG = "[CPP_NOSIMD]";
+#else
+static constexpr const char* LANG_TAG = "cpp";
+static constexpr const char* LOG_TAG = "[CPP]";
+#endif
+
 // Monotonic timer. omp_get_wtime() is not used because libgomp implements it with
 // _ftime() on Windows: 1 ms resolution and not monotonic.
 static double now_s() {
@@ -167,7 +175,7 @@ static void append_csv(const std::string& path, const Config& cfg, int w, int h,
     const int eff_chunk = (cfg.mode == "seq") ? 0 : cfg.chunk;
 
     out << std::fixed << std::setprecision(4)
-        << "cpp," << cfg.mode << "," << cfg.filter << "," << w << "," << h << ","
+        << LANG_TAG << "," << cfg.mode << "," << cfg.filter << "," << w << "," << h << ","
         << eff_threads << "," << eff_sched << "," << eff_chunk << ","
         << cfg.iters << "," << cfg.warmup << "," << cfg.runs << ","
         << mean_ms << "," << median_ms << "," << std_ms << "," << min_ms << "," << max_ms << ","
@@ -262,7 +270,7 @@ int main(int argc, char** argv) {
 
         const int eff_threads = (cfg.mode == "seq") ? 1 : cfg.threads;
         std::cout << std::fixed << std::setprecision(2)
-                  << "[CPP] mode=" << cfg.mode
+                  << LOG_TAG << " mode=" << cfg.mode
                   << " filter=" << cfg.filter
                   << " size=" << w << "x" << h
                   << " threads=" << eff_threads
